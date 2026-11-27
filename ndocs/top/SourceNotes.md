@@ -7,9 +7,8 @@ The projects can be built for a 32-bit or 64-bit environment.
 
 When installing Visual Studio, be sure to include ".NET Desktop Development".
 
-The [MakeDist](MakeDist/README.md) command handles building and packaging for
-releases.  You will need a full .NET SDK installation to do builds (with
-`dotnet build` if you want to use the command line).
+The [make-dist](Pkg/README.md) command handles building and packaging for
+releases.  You will need a full .NET SDK installation to do builds.
 
 The source files that implement disk and file formats have accompanying
 "-notes" documents that describe the formats in some detail, and have
@@ -43,7 +42,7 @@ Other (not included in binary distribution):
 
  - Examples/AddFile and Examples/ListContents: simple command-line
    applications that demonstrate the use of the libraries.
- - MakeDist: build utility that creates distribution packages.
+ - Pkg: build scripts and related documentation.
  - TestData: not actually a project.  This is a collection of file archives
    and disk images, used by the DiskArc library tests and the cp2
    command-line application tests.
