@@ -12,6 +12,7 @@
 #  make-dist [-f] [--debug] [RIDs]
 #    -f: remove DIST and obj/bin directories without asking
 #    --debug: generate Debug builds instead of Release
+#    --aot: use ahead-of-time compilation when possible
 #    RIDs: one or more RID strings
 #
 # NOTE: on Windows+MINGW use "winpty python Pkg/make-dist.py" to avoid issues
@@ -20,6 +21,9 @@
 #
 # By default, this will build all supported RIDs, in Release mode, and
 # generate appropriate distribution packages (.zip).
+#
+# The "--aot" flag will only affect generation of the command-line application,
+# and only for the system on which the build script is being executed.
 #
 # NOTE: this will remove */bin/Release and */obj/Release as part of the build process.
 #
@@ -66,6 +70,7 @@ gIncludeFiles = [
 gReleaseConfig = True
 gForceRemove = False
 gVersionTag = "UNKNOWN"
+gPublishAot = False
 
 def GetVersionTag():
 	""" GetVersionTag: extracts the version tag from GlobalAppVersion.cs and returns it. """
@@ -119,6 +124,13 @@ def BuildRid(rid, isSelfContained, distDir):
 	# Can only build cp2_wpf on Windows.
 	if rid.startswith("win") and platform.system() == "Windows":
 		targets += gWinBuildTargets
+		forHostSystem = True
+	elif rid.startswith("osx") and platform.system() == "Darwin":
+		forHostSystem = True
+	elif rid.startswith("linux") and platform.system() == "Linux":
+		forHostSystem = True
+	else:
+		forHostSystem = False
 
 	# Create output directory.
 	scStr = "_sc" if isSelfContained else "_fd"
@@ -134,11 +146,16 @@ def BuildRid(rid, isSelfContained, distDir):
 	# to _AllAppsDir.  We're building single-file outputs, so none of the files would clash.
 	# (If we left things as DLLs, parameters like ReadyToRun would affect the output.)
 	for target in targets:
-		print("--- building " + rid + " " + scArg + " " + target + debugStr)
 		args = [ "dotnet", "publish", target, "-r", rid, scArg, "-c", configArg,
 			"-p:_AllAppsDir=" + outputDir ]
 		if gReleaseConfig:
 			args.append("-p:DebugSymbols=false")
+		publishAot = False
+		if gPublishAot and forHostSystem and target == "cp2":
+			args.append("-p:PublishAot=true")
+			publishAot = True
+		print(f"--- building {rid} {scArg} {target}{debugStr}" +
+			f" (release-config={gReleaseConfig}, aot={publishAot})")
 		result = subprocess.run(args, capture_output=True, encoding="utf-8")
 		if result.returncode != 0:
 			print("FAILED: ", args)
@@ -217,6 +234,7 @@ def Main():
 	global gReleaseConfig
 	global gForceRemove
 	global gVersionTag
+	global gPublishAot
 
 	gVersionTag = GetVersionTag()
 	print("Building version " + gVersionTag)
@@ -229,6 +247,8 @@ def Main():
 			gForceRemove = True
 		elif args[0] == "--debug":
 			gReleaseConfig = False
+		elif args[0] == "--aot":
+			gPublishAot = True
 		else:
 			break
 		args = args[1:]

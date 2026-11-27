@@ -284,7 +284,7 @@ namespace CommonUtil {
 
             private static bool GetGeometry(SafeFileHandle handle, out DISK_GEOMETRY_EX geometry) {
                 uint bytesReturned;
-                int bufSize = Marshal.SizeOf(typeof(DISK_GEOMETRY_EX));
+                int bufSize = Marshal.SizeOf<DISK_GEOMETRY_EX>();
                 IntPtr geoBuf = Marshal.AllocHGlobal(bufSize);
                 bool ok = DeviceIoControl(
                     handle,                                 // hDevice

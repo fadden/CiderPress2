@@ -101,7 +101,8 @@ namespace DiskArc {
             /// <exception cref="Exception"></exception>
             public DiskLayoutEntry(string name, FileSystemType fsType,
                     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors |
-                        DynamicallyAccessedMemberTypes.PublicMethods)]
+                        DynamicallyAccessedMemberTypes.PublicMethods |
+                        DynamicallyAccessedMemberTypes.Interfaces)]
                     Type implClass) {
                 // Make sure we're getting the right thing.
                 Debug.Assert(implClass.GetInterface(nameof(IFileSystem)) != null ||
@@ -702,7 +703,7 @@ namespace DiskArc {
             SectorCodec? bestCodec = null;
 
             foreach (StdSectorCodec.CodecIndex525 ci in
-                    Enum.GetValues(typeof(StdSectorCodec.CodecIndex525))) {
+                    Enum.GetValues<StdSectorCodec.CodecIndex525>()) {
                 SectorCodec codec = StdSectorCodec.GetCodec(ci);
 
                 // If we find at least 13 sectors on 3 tracks (or 10 sectors on 3 tracks for 5&3),
