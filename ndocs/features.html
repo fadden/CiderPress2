@@ -84,18 +84,20 @@ edit blocks or sectors, and view raw tracks, as well as copy and replace whole d
         <th>Type</th>
         <th>Filename Extensions</th>
         <th>Status</th>
+        <th>Compression</th>
     </tr>
-    <tr> <td>AppleLink PE</td> <td>.acu</td> <td>read</td> </tr>
-    <tr> <td>AppleDouble</td> <td>("<code>._</code>" prefix pair)</td> <td>read/add/extract</td> </tr>
-    <tr> <td>AppleSingle</td> <td>.as</td> <td>read/add/extract</td> </tr>
-    <tr> <td>Apple II cassette</td> <td>.wav</td> <td>read</td> </tr>
-    <tr> <td>Binary II</td> <td>.bny .bqy</td> <td>full</td> </tr>
-    <tr> <td>gzip</td> <td>.gz</td> <td>read/add/extract</td> </tr>
-    <tr> <td>MacBinary</td> <td>.bin .macbin</td> <td>read</td> </tr>
-    <tr> <td>NuFX (ShrinkIt)</td> <td>.shk .sdk .bxy .sea .bse</td> <td>full</td> </tr>
-    <tr> <td>StuffIt v1.5</td> <td>.sit</td> <td>read</td> </tr>
-    <tr> <td>StuffIt v5</td> <td>.sit</td> <td>read (LZ+Huffman)</td> </tr>
-    <tr> <td>ZIP</td> <td>.zip</td> <td>full (includes __MACOSX handling)</td> </tr>
+    <tr> <td>AppleLink PE</td> <td>.acu</td> <td>read</td> <td>Squeeze</td> </tr>
+    <tr> <td>AppleDouble</td> <td>("<code>._</code>" prefix pair)</td> <td>read/add/extract</td> <td>n/a</td> </tr>
+    <tr> <td>AppleSingle</td> <td>.as</td> <td>read/add/extract</td> <td>n/a</td> </tr>
+    <tr> <td>Apple II cassette</td> <td>.wav</td> <td>read</td> <td>n/a</td> </tr>
+    <tr> <td>Binary II</td> <td>.bny .bqy</td> <td>full</td> <td>Squeeze</td> </tr>
+    <tr> <td>gzip</td> <td>.gz</td> <td>read/add/extract</td> <td>Deflate</td> </tr>
+    <tr> <td>MacBinary</td> <td>.bin .macbin</td> <td>read</td> <td>n/a</td> </tr>
+    <tr> <td>NuFX (ShrinkIt)</td> <td>.shk .sdk .bxy .sea .bse</td> <td>full</td>
+         <td>LZW/1, LZW/2, Squeeze, LZC, ZX0</td> </tr>
+    <tr> <td>StuffIt v1.5</td> <td>.sit</td> <td>read</td> <td>RLE, Huffman, LZC, LZ+Huffman</td> </tr>
+    <tr> <td>StuffIt v5</td> <td>.sit</td> <td>read (LZ+Huffman)</td> <td>LZ+Huffman</td> </tr>
+    <tr> <td>ZIP</td> <td>.zip</td> <td>full (includes __MACOSX handling)</td> <td>Deflate</td> </tr>
 </table>
 
 <p><b>Read</b> indicates the archives can be read, but not written.</p>
@@ -110,10 +112,7 @@ as AppleSingle.</p>
 
 <p>The __MACOSX support allows files in ZIP archives to be stored with resource
 forks and HFS/ProDOS file attributes.</p>
-
-<p>Compression modes supported are LZW/1 and LZW/2 for NuFX,
-Squeeze for Binary II, Deflate for ZIP/gzip, LZHUF for DART,
-and RLE, LZW, Huffman, and LZ+Huffman for StuffIt.</p>
+<p>StuffIt X (.sitx) files are not supported.</p>
 
 
 <h4>Disk Images</h4>

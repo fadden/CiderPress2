@@ -1,5 +1,34 @@
 # CiderPress II Build & Packaging Tools #
 
+The build process is performed by running `dotnet publish` with various
+arguments.  The process is repeated for each executable target, resulting in
+a collection of compiled objects.  This is repeated for each platform
+(Windows, Linux, macOS).  Documentation and support files are copied in, and
+then each collection is packaged up in a ZIP file.
+
+For Windows and Linux, the files are stored in a single directory.  For macOS,
+the files are arranged in a ".app" hierarchy.
+
+Each `dotnet publish` command takes a "runtime ID" or "RID" option.  This
+specifies which system should be targeted when doing platform-specific things.
+The full RID catalog can be found in "runtime.json" in the runtime
+installation.
+
+https://learn.microsoft.com/en-us/dotnet/core/rid-catalog
+
+The default behavior is to build for Release.  Debug builds have extra
+debugging info in ".pdb" files, and are built with assertions and extended
+debug checks enabled.  This makes the programs slightly larger and slower,
+though that won't generally be noticeable.
+
+When the build completes, a collection of ZIP archives will be available in
+the DIST subdirectory.  These are ready to be shipped.  The files use the
+naming convention `cp2_<version-tag>_<rid>[_debug].zip`.  (A previous
+iteration could generate framework-dependent builds, but that's no longer
+done.)
+
+## Build & Release Process ##
+
 There are several steps involved in publishing a new release.  Start by
 updating version numbers and running a final set of tests on the app.
 
@@ -35,9 +64,11 @@ always match the current "final" release.
 
 Finally, build the applications and submit the changes.
 
- 8. Run `Pkg/make-dist.py` from the top of the source tree.  This builds the
-    projects in Release mode and assembles the distribution packages.  The
-    output will be in the `DIST` directory.
+ 8. Run `Pkg/make-dist.py` from the top of the source tree (see notes at the
+    top of the script for usage info).  This builds the projects in Release
+    mode and assembles the distribution packages.  The output will be in the
+    `DIST` directory.  The various `obj` and `bin` directories will be
+    clobbered as part of this process.
  9. Submit all changes to git, push them to the server.
  10. Create a new release on github.  Drag `DIST/*.zip` into the release.
  11. Update/close any issues that have been addressed by the new release.
@@ -56,7 +87,7 @@ API), so it's not part of the publication script. The `ndocs/publish.py`
 script just copies them to the `docs` directory.  Check the comments at the
 top of `convert.py` for further instructions.
 
-Modified "-notes.md" files can usually be converted at the time they are
-updated, since their contents aren't really tied to a release.  Doing a full
-refresh as part of generating a "final" release is still prudent to avoid
-missing any changes.
+Modified "-notes.md" files can usually be converted and published at the time
+they are updated, since their contents aren't really tied to a release.  Doing
+a full refresh as part of generating a "final" release is still prudent to
+avoid missing any changes.
