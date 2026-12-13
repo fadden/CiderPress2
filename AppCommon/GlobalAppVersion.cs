@@ -24,17 +24,19 @@ namespace AppCommon {
     /// </summary>
     public static class GlobalAppVersion {
         /// <summary>
-        /// Overall application version.
+        /// Version string that can be extracted from this source file by the build scripts.  The
+        /// string will be used in filenames, exactly as it appears here.  It should be a semantic
+        /// version string, e.g. "3.5.0" or "1.2.3-dev4".  See the Version class for details.
         /// </summary>
-        public static readonly CommonUtil.Version AppVersion =
-            new CommonUtil.Version(2, 0, 0, CommonUtil.Version.PreRelType.Dev, 4);
-        // NOTE: there's an independent version in DiskArc/Defs.cs
+        /// <remarks>
+        /// DO NOT change the exact format of this line without updating the build scripts.
+        /// </remarks>
+        private const string APP_VERS = "2.0.0-dev4";
 
         /// <summary>
-        /// Version string that can be extracted from this source file for use in shell scripts.
-        /// This must be the same as the version above.  DO NOT change the format of this line
-        /// without updating the scripts; should be e.g. "1.2.3" or "1.2.3-dev4".
+        /// Overall application version.
         /// </summary>
-        private const string APP_VERS = "2.0.0-dev4";
+        public static readonly CommonUtil.Version AppVersion = new CommonUtil.Version(APP_VERS);
+        // NOTE: there's an independent version in DiskArc/Defs.cs
     }
 }

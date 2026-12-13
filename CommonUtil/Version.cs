@@ -84,42 +84,43 @@ namespace CommonUtil {
         }
 
         /// <summary>
-        /// Attempts to parse the argument into version components.
+        /// Constructs a Version from a string.  The expected format is what ToString() generates,
+        /// but this will accept "A", "A.B", "A.B.C", and "A.B.C-D".
         /// </summary>
         /// <param name="str">Version string.</param>
-        /// <returns>New Version object, or NO_VERSION on parsing failure.</returns>
-        public static Version Parse(string str) {
+        public Version(string str) {
+            PreReleaseType = PreRelType.Final;
             try {
-                int major, minor, patch;
-                major = minor = patch = 0;
-
                 string[] parts = str.Split(new char[] { '.', '-' });
-                major = int.Parse(parts[0]);
+                if (parts.Length < 1 || parts.Length > 4) {
+                    throw new Exception("invalid format");
+                }
+                Major = int.Parse(parts[0]);
                 if (parts.Length > 1) {
-                    minor = int.Parse(parts[1]);
+                    Minor = int.Parse(parts[1]);
                 }
                 if (parts.Length > 2) {
-                    patch = int.Parse(parts[2]);
+                    Patch = int.Parse(parts[2]);
                 }
-                // TODO(someday): parse the preRel component
-                return new Version(major, minor, patch);
+                if (parts.Length > 3) {
+                    // Process the pre-release part, e.g. "alpha3".
+                    string lastPart = parts[3].ToLowerInvariant();
+                    int matchLen = -1;
+                    foreach (PreRelType prt in Enum.GetValues<PreRelType>()) {
+                        string enumStr = prt.ToString().ToLowerInvariant();
+                        if (lastPart.StartsWith(enumStr)) {
+                            PreReleaseType = prt;
+                            matchLen = enumStr.Length;
+                        }
+                    }
+                    if (matchLen < 0) {
+                        throw new Exception("unknown pre-rel type");
+                    }
+                    string numPart = lastPart.Substring(matchLen);
+                    PreRelease = int.Parse(numPart);
+                }
             } catch (Exception ex) {
-                Debug.WriteLine("Version parse failed: '" + str + "': " + ex.Message);
-                return NO_VERSION;
-            }
-        }
-
-        /// <summary>
-        /// Returns a slightly shorter version string, suitable for use in build tags.
-        /// </summary>
-        public string GetBuildTag() {
-            if (this == NO_VERSION) {
-                return "NO_VERS";
-            } else if (PreReleaseType == PreRelType.Final) {
-                return string.Format("{0}.{1}.{2}", Major, Minor, Patch);
-            } else {
-                return string.Format("{0}.{1}.{2}-{3}{4}", Major, Minor, Patch,
-                    PreReleaseType.ToString().ToLower()[0], PreRelease);
+                throw new ArgumentException("Invalid version string '" + str + "': " + ex.Message);
             }
         }
 
@@ -203,6 +204,11 @@ namespace CommonUtil {
             ok &= (checkVers < new Version(2, 0));
             ok &= (checkVers > new Version(1, 2, 2));
             ok &= (checkVers < new Version(1, 3, 1));
+
+            Version stringVers = new Version("4.5.6-alpha2");
+            ok &= (stringVers == new Version(4, 5, 6, PreRelType.Alpha, 2));
+            stringVers = new Version("1.1");
+            ok &= (stringVers == new Version(1, 1));
 
             Debug.WriteLine("Version struct: test complete (ok=" + ok + ")");
             return ok;
