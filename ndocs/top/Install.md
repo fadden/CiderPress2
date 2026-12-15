@@ -1,9 +1,12 @@
 # CiderPress II Download and Installation Guide #
 
-The command-line and GUI applications are written in C#, targeted to .NET 10.  Officially, .NET 10
-is supported on Windows 10+, macOS 15+, and recent versions of Linux, but in practice it works
-on older versions, including Windows 7 and macOS 11.  The downloads are are completely
-self-contained, and do not require you to have .NET installed on your system.
+The command-line and GUI applications are written in C#, targeted to .NET 10.  The downloads are
+completely self-contained, and do not require you to have .NET installed on your system.
+
+The Windows GUI app requires Windows 10 or later, and the Macintosh GUI app requires macOS 14 or
+later.  The command-line utility works anywhere .NET 10 does, officially requiring Windows 10+,
+macOS 15+, or a recent version of Linux (e.g. Ubuntu 22.04 or later), but has been used
+successfully on Windows 7 and macOS 11.
 
 You can pick a file to download from the [Releases page](https://github.com/fadden/CiderPress2/releases),
 or use one of the links below to download the most recent stable release.
@@ -60,4 +63,5 @@ If you would like to build the "cp2" utility from scratch, the steps for doing s
  1. Install the .NET 10 SDK for your system.  If you're using a package manager, look for
     a package with "dotnet-sdk" in the name.
  2. Clone the source tree: `git clone https://github.com/fadden/CiderPress2`.
- 3. From the root directory of the source tree, run the `mkcp2.sh` shell script.
+ 3. From the root directory of the source tree, run the `mkcp2.sh` shell script to do a
+    quick build.  (Release packages are built with scripts in the `Pkg` directory.)
