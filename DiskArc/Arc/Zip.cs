@@ -197,12 +197,15 @@ namespace DiskArc.Arc {
         /// </summary>
         private bool mIsTransactionOpen;
 
-        // Temporary buffer, used for stream copying and compression, allocated on first use.
+        /// <summary>
+        /// Temporary buffer, used for stream copying and compression, here and in the file entry
+        /// code.  Allocated on first use.
+        /// </summary>
         internal byte[]? TmpBuf { get; private set; }
 
         /// <summary>
         /// Modified entry list.  This will become the new list of entries when the transaction is
-        /// committed.
+        /// committed.  These are references to the original objects, not the change objects.
         /// </summary>
         private List<Zip_FileEntry> mEditList = new List<Zip_FileEntry>();
 

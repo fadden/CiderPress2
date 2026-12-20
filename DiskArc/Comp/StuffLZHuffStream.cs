@@ -638,9 +638,6 @@ namespace DiskArc.Comp {
                 }
                 buffer[offset++] = (byte)val;
             }
-            if (true) {
-                string foo = System.Text.Encoding.ASCII.GetString(buffer, 0, offset - startOffset);
-            }
             return offset - startOffset;
         }
 

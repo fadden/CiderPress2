@@ -23,7 +23,7 @@ using static DiskArc.Defs;
 
 namespace DiskArc.Arc {
     /// <summary>
-    /// StuffIt archive handling.  Only v1.5-format archives are supported.
+    /// StuffIt archive handling, for archives in the v1.5 format.
     /// </summary>
     /// <remarks>
     /// <para>The Hierarchy Maintained Folder (HMF) approach uses a hierarchical structure, which
@@ -31,14 +31,14 @@ namespace DiskArc.Arc {
     /// contents as a linear list of entries with partial pathnames, so we need to generate that
     /// from the tree when reading, and then reconstruct the tree when comitting changes.  This
     /// can require reshuffling entries when a file's partial path is renamed.</para>
-    /// <para>Even though we can reconstruct directory entries as needed, we want to try to
-    /// preserve the original startFolder entries to retain file dates.</para>
+    /// <para>Even though we can generate startFolder entries as needed, we want to try to
+    /// preserve the original entries to retain directory file dates.</para>
     /// </remarks>
     public class StuffIt : IArchiveExt {
         private const string FILENAME_RULES = "Mac OS characters, partial paths separated by ':'.";
         private static readonly ArcCharacteristics sCharacteristics = new ArcCharacteristics(
             name: "StuffIt",
-            canWrite: false,
+            canWrite: false,        // TODO: set true
             hasSingleEntry: false,
             hasResourceForks: true,
             hasDiskImages: false,
@@ -54,6 +54,42 @@ namespace DiskArc.Arc {
         // IArchive interfaces.
         //
 
+        public ArcCharacteristics Characteristics => sCharacteristics;
+        public static ArcCharacteristics SCharacteristics => sCharacteristics;
+
+        public Stream? DataStream { get; internal set; }
+
+        public bool IsValid { get; private set; } = true;
+        public bool IsReadOnly => true || IsDubious || (DataStream != null && !DataStream.CanWrite); // TODO
+        public bool IsDubious { get; internal set; }
+
+        public Notes Notes { get; private set; } = new Notes();
+
+        public bool IsReconstructionNeeded => true;
+
+        // Archive comments are stored in the resource fork.  We could potentially extract this
+        // value from the MacBinary wrapper.
+        public string Comment { get => string.Empty; set { } }
+
+        public IEnumerator<IFileEntry> GetEnumerator() {
+            return new EntryIterator(mTopRecordList, false);
+        }
+        IEnumerator IEnumerable.GetEnumerator() {
+            return new EntryIterator(mTopRecordList, false);
+        }
+        public int Count {
+            get {
+                IEnumerator<IFileEntry> iter = GetEnumerator();
+                int count = 0;
+                while (iter.MoveNext()) { count++; }
+                return count;
+            }
+        }
+
+        //
+        // Internal interfaces.
+        //
+
         /// <summary>
         /// Archive header record.
         /// </summary>
@@ -61,9 +97,11 @@ namespace DiskArc.Arc {
             public const int LENGTH = 22;
             public static readonly uint SIGNATURE1 = MacChar.IntifyMacConstantString("SIT!");
             public static readonly uint SIGNATURE2 = MacChar.IntifyMacConstantString("rLau");
+            public const int DEFAULT_VERSION = 2;       // use 2 to indicate StuffIt v1.6+
+            public const int MAX_TOP_COUNT = 65535;
 
             public uint Signature1 { get; set; }
-            public ushort EntryCount { get; set; }
+            public ushort TopEntryCount { get; set; }
             public uint FileLength { get; set; }
             public uint Signature2 { get; set; }
             public byte Version { get; set; }
@@ -81,12 +119,12 @@ namespace DiskArc.Arc {
             }
 
             /// <summary>
-            /// Unpacks the archive header from the buffer.  Performs basic validation checks.
+            /// Unpacks the archive header from the buffer.
             /// </summary>
             public void Load(byte[] buf, int offset) {
                 int startOffset = offset;
                 Signature1 = RawData.ReadU32BE(buf, ref offset);
-                EntryCount = RawData.ReadU16BE(buf, ref offset);
+                TopEntryCount = RawData.ReadU16BE(buf, ref offset);
                 FileLength = RawData.ReadU32BE(buf, ref offset);
                 Signature2 = RawData.ReadU32BE(buf, ref offset);
                 Version = RawData.ReadU8(buf, ref offset);
@@ -121,7 +159,7 @@ namespace DiskArc.Arc {
             public void Store(byte[] buf, int offset) {
                 int startOffset = offset;
                 RawData.WriteU32BE(buf, ref offset, Signature1);
-                RawData.WriteU16BE(buf, ref offset, EntryCount);
+                RawData.WriteU16BE(buf, ref offset, TopEntryCount);
                 RawData.WriteU32BE(buf, ref offset, FileLength);
                 RawData.WriteU32BE(buf, ref offset, Signature2);
                 RawData.WriteU8(buf, ref offset, Version);
@@ -132,40 +170,93 @@ namespace DiskArc.Arc {
         }
         private ArchiveHeader mArchiveHeader;
 
-        public ArcCharacteristics Characteristics => sCharacteristics;
-        public static ArcCharacteristics SCharacteristics => sCharacteristics;
+        /// <summary>
+        /// Iterator that converts the hierarchical structure into a linear list.
+        /// </summary>
+        private class EntryIterator : IEnumerator<StuffIt_FileEntry> {
+            private List<StuffIt_FileEntry> mTopEntries;
+            private bool mUseChangeObj;
 
-        public Stream? DataStream { get; internal set; }
+            private Stack<StuffIt_FileEntry> mStack = new Stack<StuffIt_FileEntry>();
 
-        public bool IsValid { get; private set; } = true;
-        //public bool IsReadOnly => IsDubious || (DataStream != null && !DataStream.CanWrite);
-        public bool IsReadOnly => true;
-        public bool IsDubious { get; internal set; }
+            private StuffIt_FileEntry? mCurrent;
 
-        public Notes Notes { get; private set; } = new Notes();
+            /// <summary>
+            /// Constructor.
+            /// </summary>
+            /// <param name="archive">Archive to iterate over.</param>
+            /// <param name="useChangeObj">If true, use the change object's tree instead of
+            ///   the original object's tree.</param>
+            public EntryIterator(List<StuffIt_FileEntry> topRecordList, bool useChangeObj) {
+                mTopEntries = topRecordList;
+                Reset();
+            }
 
-        public bool IsReconstructionNeeded => true;
+            // IEnumerator: current element
+            public object Current {
+                get {
+                    if (mCurrent == null) {
+                        // not started
+                        throw new InvalidOperationException();
+                    }
+                    return mCurrent;
+                }
+            }
+            // IEnumerator<>: current element
+            StuffIt_FileEntry IEnumerator<StuffIt_FileEntry>.Current => (StuffIt_FileEntry)Current;
 
-        public string Comment { get => string.Empty; set { } }
-        public IEnumerator<IFileEntry> GetEnumerator() {
-            return RecordList.GetEnumerator();
+            // IEnumerator
+            public bool MoveNext() {
+                if (mCurrent == null) {
+                    // Just starting.  Push the root elements, back to front.
+                    for (int i = mTopEntries.Count - 1; i >= 0; i--) {
+                        mStack.Push(mTopEntries[i]);
+                    }
+                }
+                if (mStack.Count == 0) {
+                    // End reached.
+                    mCurrent = null;
+                    return false;
+                }
+
+                // Pop top element.  If it's a directory, push its children on.
+                mCurrent = mStack.Pop();
+                if (mCurrent.IsDirectory) {
+                    List<StuffIt_FileEntry> children = mCurrent.SitChildren;
+                    for (int i = children.Count - 1; i >= 0; i--) {
+                        if (mUseChangeObj) {
+                            StuffIt_FileEntry? cchild = children[i].ChangeObject;
+                            Debug.Assert(cchild != null);
+                            mStack.Push(cchild);
+                        } else {
+                            mStack.Push(children[i]);
+                        }
+                    }
+                }
+                return true;
+            }
+
+            // IEnumerator
+            public void Reset() {
+                mStack.Clear();
+                mCurrent = null;
+            }
+
+            public void Dispose() {
+                mStack.Clear();
+            }
         }
-        IEnumerator IEnumerable.GetEnumerator() {
-            return RecordList.GetEnumerator();
-        }
-        public int Count => RecordList.Count;
 
-        //
-        // Internal interfaces.
-        //
 
         /// <summary>
         /// Application hook reference.
         /// </summary>
         internal AppHook AppHook { get; private set; }
 
-        internal List<StuffIt_FileEntry> RecordList { get; private set; } =
-            new List<StuffIt_FileEntry>();
+        /// <summary>
+        /// List of top-level records.
+        /// </summary>
+        private List<StuffIt_FileEntry> mTopRecordList = new List<StuffIt_FileEntry>();
 
         /// <summary>
         /// True if a transaction is open.
@@ -173,15 +264,21 @@ namespace DiskArc.Arc {
         private bool mIsTransactionOpen;
 
         /// <summary>
-        /// True if a MacBinary wrapper is present.
+        /// Temporary buffer, used for stream copying and compression, here and in the file entry
+        /// code.  Allocated on first use.
         /// </summary>
-        private bool mHasMacBinary;
+        internal byte[]? TmpBuf { get; private set; }
 
         /// <summary>
         /// Modified entry list.  This will become the new list of entries when the transaction is
-        /// committed.
+        /// committed.  These are references to the original objects, not the change objects.
         /// </summary>
-        private List<StuffIt_FileEntry> mEditList = new List<StuffIt_FileEntry>();
+        private List<StuffIt_FileEntry> mTopEditList = new List<StuffIt_FileEntry>();
+
+        /// <summary>
+        /// True if a MacBinary wrapper is present.
+        /// </summary>
+        private bool mHasMacBinary;
 
         /// <summary>
         /// Open stream tracker.
@@ -342,10 +439,11 @@ namespace DiskArc.Arc {
             long startPosn = DataStream.Position;
             long endPosn = startPosn + remainingLen;
 
-            string pathPrefix = string.Empty;
             // Because of HMF, we don't know how many files are actually stored here.  We need
             // to process data until we run out of archive.  We want to use the value stored in
-            // the archive header so we can notify the user of truncation or accretion.
+            // the archive header so we can notify the user of truncation or accretion.  (This
+            // also avoids running into the MacBinary resource fork.)
+            StuffIt_FileEntry? parent = null;
             while (DataStream.Position < endPosn) {
                 StuffIt_FileEntry? newEntry = StuffIt_FileEntry.ReadNextRecord(this);
                 if (newEntry == null || DataStream.Position > endPosn) {
@@ -353,41 +451,54 @@ namespace DiskArc.Arc {
                     IsDubious = true;
                     break;
                 }
+                newEntry.SitParent = parent;
                 if (newEntry.IsEndFolder) {
-                    // Remove one level from path.
-                    if (string.IsNullOrEmpty(pathPrefix)) {
+                    if (parent == null) {
                         Notes.AddW("Found spurious endFolder at top level");
                     } else {
-                        int lastSepIndex = pathPrefix.LastIndexOf(StuffIt_FileEntry.SEP_CHAR,
-                            pathPrefix.Length - 2);
-                        if (lastSepIndex < 0) {
-                            pathPrefix = string.Empty;
-                        } else {
-                            pathPrefix = pathPrefix.Substring(0, lastSepIndex + 1);
-                        }
+                        parent = parent.SitParent;
                     }
-                    // Don't add endFolder entries to the list.  We're not trying to retain the
-                    // original hierarchy; it's not important if we're just extracting files, and
-                    // it's tough to maintain when entries with partial paths get renamed.
+                    // EndFolder entries don't contain anything useful, so don't retain them.
                 } else {
-                    RecordList.Add(newEntry);
+                    // Add to hierarchy.
+                    if (parent == null) {
+                        mTopRecordList.Add(newEntry);
+                    } else {
+                        parent.SitChildren.Add(newEntry);
+                    }
                 }
                 if (newEntry.IsDirectory) {
-                    // startFolder entry, update the path prefix.  We want to use the simple
-                    // filename here, so do this before setting the folder prefix.
-                    string newPrefix = pathPrefix + newEntry.FileName + StuffIt_FileEntry.SEP_CHAR;
-                    // Now set the entry's prefix using the old path prefix.
-                    newEntry.FolderPrefix = pathPrefix;
-                    pathPrefix = newPrefix;
-                } else {
-                    newEntry.FolderPrefix = pathPrefix;
+                    // This is a StartFolder entry, so this will be the parent of everything
+                    // that follows until we see an EndFolder.
+                    parent = newEntry;
                 }
             }
 
+            // Quick check for over/underrun.
             if (DataStream.Position != endPosn) {
                 Notes.AddW("Found " + (DataStream.Position - startPosn + ArchiveHeader.LENGTH) +
                     " bytes, but length declared in header is " + mArchiveHeader.FileLength);
                 // keep going
+            }
+
+            // Validate compressed data length on top-level folders.  We don't rely on the value,
+            // but this helps confirm that we're generating it correctly in our own archives.
+            long nextEntryOffset = -1;
+            foreach (StuffIt_FileEntry ent in mTopRecordList) {
+                Debug.Assert(ent.SitParent == null);
+                if (nextEntryOffset != -1) {
+                    if (ent.HeaderOffset != nextEntryOffset) {
+                        Notes.AddW("Entry not at expected offset (exp=" + nextEntryOffset +
+                            ", act=" + ent.HeaderOffset + "): " + ent);
+                    } else {
+                        Debug.WriteLine("checked: " + nextEntryOffset + " " + ent);
+                    }
+                    nextEntryOffset = -1;
+                }
+                if (ent.IsDirectory) {
+                    nextEntryOffset = ent.HeaderOffset + ent.RawCompDLength;
+                    nextEntryOffset += StuffIt_FileEntry.RecordHeader.LENGTH;   // for endFolder
+                }
             }
         }
 
@@ -433,15 +544,24 @@ namespace DiskArc.Arc {
             if (mIsTransactionOpen) {
                 throw new InvalidOperationException("Transaction is already open");
             }
-            Debug.Assert(mEditList.Count == 0);
-            foreach (StuffIt_FileEntry entry in RecordList) {
-                // Create an object to receive changes.
+            Debug.Assert(mTopEditList.Count == 0);
+            foreach (StuffIt_FileEntry entry in mTopRecordList) {
+                mTopEditList.Add(entry);
+            }
+            // Recursively reate objects that will receive changes.
+            CreateChangeObjects(mTopRecordList);
+            mIsTransactionOpen = true;
+        }
+        private void CreateChangeObjects(List<StuffIt_FileEntry> list) {
+            foreach (StuffIt_FileEntry entry in list) {
+                Debug.Assert(entry.ChangeObject == null);
                 StuffIt_FileEntry newEntry = StuffIt_FileEntry.CreateChangeObject(entry);
                 entry.ChangeObject = newEntry;
                 newEntry.OrigObject = entry;
-                mEditList.Add(entry);
+                if (entry.IsDirectory) {
+                    CreateChangeObjects(entry.SitChildren);
+                }
             }
-            mIsTransactionOpen = true;
         }
 
         // IArchive
@@ -464,9 +584,146 @@ namespace DiskArc.Arc {
 
             Notes.Clear();
 
+            if (TmpBuf == null) {
+                TmpBuf = new byte[32768];
+            }
+
+            // Do some quick validity checks on entries in the "edit" list before we start
+            // crunching through files.
+            IEnumerator<StuffIt_FileEntry> iter = new EntryIterator(mTopEditList, true);
+            while (iter.MoveNext()) {
+                StuffIt_FileEntry entry = iter.Current.ChangeObject!;
+                if (entry.FileName.Length == 0) {
+                    throw new InvalidOperationException("Record has an empty filename");
+                }
+                if (!entry.DataPart.HasPart && !entry.RsrcPart.HasPart) {
+                    throw new InvalidOperationException("Record is empty: " + entry.FileName);
+                }
+                if (entry.SitParent != null && entry.SitParent.ChangeObject == null) {
+                    // The parent object of this entry was deleted, but this object was not.
+                    throw new InvalidOperationException("Deleted parent of: " + entry.FileName);
+                }
+            }
+
+            if (mTopEditList.Count > ArchiveHeader.MAX_TOP_COUNT) {
+                throw new InvalidOperationException("Too many top-level records");
+            }
+
+            outputStream.Position = 0;
+            outputStream.SetLength(0);
+            try {
+                if (mHasMacBinary) {
+                    // TODO: copy MacBinary header
+                    Debug.Assert(false);
+                }
+
+                long archiveStartOffset = outputStream.Position;
+
+                // Leave room for the archive header.
+                outputStream.Position += ArchiveHeader.LENGTH;
+
+                //
+                // Process the entries recursively.
+                //
+                // For directory records, we need to compute the compressed and uncompressed
+                // lengths as the sum of the lengths of the entries they contain.  We generate
+                // those values at this time.
+                //
+                List<StuffIt_FileEntry> newEditList = new List<StuffIt_FileEntry>();
+                long computedLength = 0;
+                foreach (StuffIt_FileEntry oentry in mTopEditList) {
+                    StuffIt_FileEntry centry = oentry.ChangeObject!;
+                    Debug.Assert(centry.SitParent == null);
+
+                    newEditList.Add(oentry);
+
+                    if (oentry.IsDirectory) {
+                        CommitDir(oentry, newEditList, outputStream, out long unused1,
+                            out long storageSize);
+                        computedLength += storageSize;
+                    } else {
+                        if (centry.IsDirty) {
+                            centry.WriteRecord(outputStream);
+                        } else {
+                            centry.CopyRecord(outputStream);
+                        }
+                        computedLength += centry.TotalRecordLen;
+                    }
+                }
+
+                uint archiveLength = (uint)(outputStream.Length - archiveStartOffset);
+                Debug.Assert(archiveLength == computedLength);
+
+                // Seek back and write the archive header.
+                ArchiveHeader newHeader = new ArchiveHeader();
+                newHeader.Signature1 = ArchiveHeader.SIGNATURE1;
+                newHeader.TopEntryCount = (ushort)mTopEditList.Count;
+                newHeader.FileLength = archiveLength;
+                newHeader.Signature2 = ArchiveHeader.SIGNATURE2;
+                newHeader.Version = ArchiveHeader.DEFAULT_VERSION;
+                newHeader.Store(TmpBuf, 0);
+
+                outputStream.Position = archiveStartOffset;
+                outputStream.Write(TmpBuf, 0, ArchiveHeader.LENGTH);
+
+                if (mHasMacBinary) {
+                    // TODO: update fork length in MacBinary header
+                    // TODO: copy MacBinary trailer
+                    Debug.Assert(false);
+                }
+            } catch {
+                // Failed; truncate output stream so we don't have a partial archive sitting around.
+                outputStream.Position = 0;
+                outputStream.SetLength(0);
+                throw;
+            }
+
+
             //
             throw new Exception("TODO");
             //
+        }
+
+        private void CommitDir(StuffIt_FileEntry dirEntry, List<StuffIt_FileEntry> list,
+                Stream outputStream, out long totalUncompLen, out long totalStorageSize) {
+            Debug.Assert(dirEntry.IsDirectory);
+            Debug.Assert(dirEntry.ChangeObject != null);
+
+            // Leave space for the record header.  We can't write it until we've handled all
+            // of the children.
+            long headerPosn = outputStream.Position;
+            headerPosn += StuffIt_FileEntry.RecordHeader.LENGTH;
+
+            long uncompLen = 0;
+            long storageSize = 0;
+            foreach (StuffIt_FileEntry oentry in dirEntry.ChangeObject.SitChildren) {
+                list.Add(oentry);
+
+                StuffIt_FileEntry centry = oentry.ChangeObject!;
+                Debug.Assert(centry.SitParent == dirEntry);
+                if (centry.IsDirectory) {
+                    CommitDir(oentry, list, outputStream, out long subUncompLen,
+                        out long subStorageSize);
+                    uncompLen += subUncompLen;
+                    storageSize += subStorageSize;
+                } else {
+                    if (centry.IsDirty) {
+                        centry.WriteRecord(outputStream);
+                    } else {
+                        centry.CopyRecord(outputStream);
+                    }
+                    uncompLen += centry.DataLength + centry.RsrcLength;
+                    storageSize += centry.TotalRecordLen;
+                }
+            }
+
+            // TODO: write folderEnd record
+            //   - creator $ffffffff, type $100, filename equal to self
+
+            // TODO: seek back, write folderStart record, then return
+
+            totalUncompLen = uncompLen;
+            totalStorageSize = storageSize;
         }
 
         // IArchive
@@ -474,17 +731,20 @@ namespace DiskArc.Arc {
             if (!mIsTransactionOpen) {
                 return;
             }
-            DisposeSources(mEditList);
-            mEditList.Clear();
-            foreach (StuffIt_FileEntry entry in RecordList) {
-                entry.ChangeObject = null;
+            DisposeSources(mTopEditList);
+            mTopEditList.Clear();
+
+            IEnumerator<StuffIt_FileEntry> iter = new EntryIterator(mTopRecordList, false);
+            while (iter.MoveNext()) {
+                iter.Current.ChangeObject = null;
             }
             mIsTransactionOpen = false;
         }
 
         private void DisposeSources(List<StuffIt_FileEntry> entryList) {
-            foreach (StuffIt_FileEntry entry in entryList) {
-                entry.DisposeSources();
+            IEnumerator<StuffIt_FileEntry> iter = new EntryIterator(mTopEditList, true);
+            while (iter.MoveNext()) {
+                iter.Current.DisposeSources();
             }
         }
 
@@ -496,7 +756,9 @@ namespace DiskArc.Arc {
             StuffIt_FileEntry newEntry = StuffIt_FileEntry.CreateNew(this);
             newEntry.ChangeObject = newEntry;       // changes are made directly to this object
             newEntry.OrigObject = newEntry;
-            mEditList.Add(newEntry);
+            // Object is initially added to the top.  It will be moved if needed when the pathname
+            // is set.
+            mTopEditList.Add(newEntry);
             return newEntry;
         }
 
@@ -504,11 +766,40 @@ namespace DiskArc.Arc {
         public void DeleteRecord(IFileEntry ientry) {
             CheckModAccess(ientry);
             StuffIt_FileEntry entry = (StuffIt_FileEntry)ientry;
-            if (!mEditList.Remove(entry)) {
-                throw new FileNotFoundException("Entry not found");
+            StuffIt_FileEntry? centry = entry.ChangeObject;
+            if (centry == null) {
+                // Already deleted.  Normally we would report an error, but it should be okay
+                // for us to just treat it as a no-op.  This can happen if the app deletes an
+                // entire directory before deleting the files in it.
+                Debug.WriteLine("Entry already deleted: " + ientry.FileName);
+                Debug.Assert(!mTopEditList.Contains(entry));
+                return;
+            }
+
+            // We need to remove the node from the change object hierarchy.
+            if (centry.SitParent == null) {
+                if (!mTopEditList.Remove(entry)) {
+                    throw new FileNotFoundException("Entry not found (top)");
+                }
+            } else {
+                if (!centry.SitParent.SitChildren.Remove(entry)) {
+                    throw new FileNotFoundException("Entry not found (child)");
+                }
             }
             entry.DisposeSources();
             entry.ChangeObject = null;      // mark as deleted
+
+            // If this was a directory, delete all the children too.  We could also just move
+            // all the children to the parent.
+            //
+            // Refusing to delete a non-empty directory makes sense for filesystems but not here,
+            // because the application is treating the list as linear, and won't be expecting to
+            // need to do a bottom-up recursive delete.
+            if (entry.IsDirectory) {
+                foreach (StuffIt_FileEntry child in entry.SitChildren) {
+                    DeleteRecord(child);
+                }
+            }
         }
 
         // IArchive
@@ -542,7 +833,6 @@ namespace DiskArc.Arc {
                 throw new ArgumentException("Cannot operate on NO_ENTRY");
             }
             if (ientry.IsDamaged) {
-                // TODO: don't check this if we're trying to delete the record?
                 throw new ArgumentException("Record '" + ientry.FileName +
                     "' is too damaged to access");
             }

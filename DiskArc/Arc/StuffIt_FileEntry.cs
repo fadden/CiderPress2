@@ -30,7 +30,6 @@ namespace DiskArc.Arc {
     public class StuffIt_FileEntry : IFileEntry {
         internal const char SEP_CHAR = ':';
         internal const int MAX_FILENAME_LEN = 63;
-        internal const int FILE_HEADER_LEN = 112;
         internal const int START_FOLDER = 32;
         internal const int END_FOLDER = 33;
 
@@ -43,7 +42,7 @@ namespace DiskArc.Arc {
         public bool IsDubious { get; private set; }
         public bool IsDamaged { get; private set; }
 
-        public bool IsDirectory => mCompDMethod == START_FOLDER;
+        public bool IsDirectory => mRecHdr.CompDMethod == START_FOLDER;
 
         public bool HasDataFork => true;
         public bool HasRsrcFork => RsrcLength > 0;
@@ -57,11 +56,13 @@ namespace DiskArc.Arc {
                 if (!IsValid) {
                     throw new InvalidOperationException("Invalid object");
                 }
-                return FolderPrefix + mFileName;
+                if (SitParent != null) {
+                    return SitParent.FileName + SEP_CHAR + mFileName;
+                } else {
+                    return mFileName;
+                }
             }
             set {
-                // The application is expected to prevent duplicate names.  We don't make any
-                // attempt to detect or prevent them.
                 CheckChangeAllowed();
                 ChangeObject!.SetFileName(value);
             }
@@ -75,8 +76,8 @@ namespace DiskArc.Arc {
 
         public byte[] RawFileName {
             get {
-                byte[] result = new byte[mRawFileName[0]];
-                Array.Copy(mRawFileName, result, result.Length);
+                byte[] result = new byte[mRecHdr.RawFileName[0]];
+                Array.Copy(mRecHdr.RawFileName, result, result.Length);
                 return result;
             }
             set {
@@ -102,20 +103,20 @@ namespace DiskArc.Arc {
 
         public uint HFSFileType {
             get {
-                return mFileType;
+                return mRecHdr.FileType;
             }
             set {
                 CheckChangeAllowed();
-                ChangeObject!.mFileType = value;
+                ChangeObject!.mRecHdr.FileType = value;
             }
         }
         public uint HFSCreator {
             get {
-                return mCreator;
+                return mRecHdr.Creator;
             }
             set {
                 CheckChangeAllowed();
-                ChangeObject!.mCreator = value;
+                ChangeObject!.mRecHdr.Creator = value;
             }
         }
 
@@ -124,32 +125,40 @@ namespace DiskArc.Arc {
             set { }
         }
         public DateTime CreateWhen {
-            get { return TimeStamp.ConvertDateTime_HFS(mCreationDate); }
+            get { return TimeStamp.ConvertDateTime_HFS(mRecHdr.CreationDate); }
             set {
                 CheckChangeAllowed();
-                ChangeObject!.mCreationDate = TimeStamp.ConvertDateTime_HFS(value);
+                ChangeObject!.mRecHdr.CreationDate = TimeStamp.ConvertDateTime_HFS(value);
             }
         }
         public DateTime ModWhen {
-            get { return TimeStamp.ConvertDateTime_HFS(mModDate); }
+            get { return TimeStamp.ConvertDateTime_HFS(mRecHdr.ModDate); }
             set {
                 CheckChangeAllowed();
-                ChangeObject!.mModDate = TimeStamp.ConvertDateTime_HFS(value);
+                ChangeObject!.mRecHdr.ModDate = TimeStamp.ConvertDateTime_HFS(value);
             }
         }
 
-        public long StorageSize { get { return mCompRLength + mCompDLength; } }
+        public long StorageSize {
+            get {
+                if (IsDirectory) {
+                    return 0;
+                } else {
+                    return mRecHdr.CompRLength + mRecHdr.CompDLength;
+                }
+            }
+        }
 
-        public long DataLength => IsDirectory ? 0 : mDataLength;
+        public long DataLength => IsDirectory ? 0 : mRecHdr.DataLength;
 
-        public long RsrcLength => IsDirectory ? 0 : mRsrcLength;
+        public long RsrcLength => IsDirectory ? 0 : mRecHdr.RsrcLength;
 
         public string Comment {
             get { return string.Empty; }
             set { }
         }
 
-        // Entries do not have children.  (Even with HMF.)
+        // Entries do not have children.  (See SitParent / SitChildren.)
         private static readonly List<IFileEntry> sEmptyList = new List<IFileEntry>();
         public IEnumerator<IFileEntry> GetEnumerator() {
             return sEmptyList.GetEnumerator();
@@ -175,6 +184,8 @@ namespace DiskArc.Arc {
         /// <para>This field is never exposed to the application.  The application does all
         /// operations on the original object.  The only time the application has a direct
         /// reference to a change object is when the entry is newly created.</para>
+        /// <para>To avoid requiring the application to invalidate its lists, we copy the
+        /// change object data back into the original object when the transaction commits.</para>
         /// </remarks>
         internal StuffIt_FileEntry? ChangeObject { get; set; }
 
@@ -194,39 +205,154 @@ namespace DiskArc.Arc {
         /// <summary>
         /// True if this is an end-folder marker.
         /// </summary>
-        internal bool IsEndFolder => mCompDMethod == END_FOLDER;
+        internal bool IsEndFolder => mRecHdr.CompDMethod == END_FOLDER;
 
         /// <summary>
-        /// Blank string, or directory partial path ending with ':'.
+        /// Total length of the record within the archive file.  This is the fixed-length header
+        /// plus the compressed lengths of the data and resource forks.
         /// </summary>
-        internal string FolderPrefix { get; set; } = string.Empty;
+        internal long TotalRecordLen {
+            get { return RecordHeader.LENGTH + StorageSize; }
+        }
+
+        /// <summary>
+        /// Absolute file offset of record header.
+        /// </summary>
+        internal long HeaderOffset { get; private set; }
+
+        internal uint RawCompDLength => mRecHdr.CompDLength;
+
+        /// <summary>
+        /// Reference to parent node in StuffIt HMF hierarchy.  Always refers to original or
+        /// new object, never to a change object.  Will be null for top-level records.
+        /// </summary>
+        internal StuffIt_FileEntry? SitParent { get; set; } = null;
+
+        /// <summary>
+        /// List of children.  Will be empty unless this is a non-empty folder start entry.
+        /// Always refer to original or new objects, never to change objects.
+        /// </summary>
+        internal List<StuffIt_FileEntry> SitChildren { get; set; } = new List<StuffIt_FileEntry>();
+
+        /// <summary>
+        /// Part management.  Only valid in change objects.
+        /// </summary>
+        internal class PartTracker {
+            public bool HasPart { get; set; } = false;
+            public IPartSource Source { get; set; } = IPartSource.NO_SOURCE;
+            public CompressionFormat Format { get; set; } = CompressionFormat.Default;
+        }
+        internal PartTracker DataPart { get; private set; } = new PartTracker();
+        internal PartTracker RsrcPart { get; private set; } = new PartTracker();
 
 
         //
-        // Fields from the file header.  Names come from StuffIt.h excerpt in the 1.5 User's Guide.
+        // Fields from the file header.  Names generally come from the StuffIt.h excerpt in the
+        // v1.5 User's Guide, which called this "struct fileHdr".
         //
-        private byte mCompRMethod;
-        private byte mCompDMethod;
-        private byte[] mRawFileName = new byte[MAX_FILENAME_LEN + 1];
-        private uint mFileType;
-        private uint mCreator;
-        private ushort mFndrFlags;      // TODO: preserve these when interacting with HFS/MFS
-        private uint mCreationDate;
-        private uint mModDate;
-        private uint mRsrcLength;
-        private uint mDataLength;
-        private uint mCompRLength;
-        private uint mCompDLength;
-        private ushort mRsrcCRC;
-        private ushort mDataCRC;
-        private byte mRPad, mDPad;
-        private uint mReserved;
-        private ushort mHdrCRC;
+        internal class RecordHeader {
+            internal const int LENGTH = 112;
 
-        /// <summary>
-        /// Offset of file header.
-        /// </summary>
-        private long mHeaderOffset;
+            public byte CompRMethod { get; set; }
+            public byte CompDMethod { get; set; }
+            public byte[] RawFileName { get; set; } = new byte[MAX_FILENAME_LEN + 1];
+            public uint FileType { get; set; }
+            public uint Creator { get; set; }
+            public ushort FndrFlags { get; set; }   // TODO: preserve when interacting with HFS/MFS
+            public uint CreationDate { get; set; }
+            public uint ModDate { get; set; }
+            public uint RsrcLength { get; set; }
+            public uint DataLength { get; set; }
+            public uint CompRLength { get; set; }
+            public uint CompDLength { get; set; }
+            public ushort RsrcCRC { get; set; }
+            public ushort DataCRC { get; set; }
+            public byte RPad { get; set; }
+            public byte DPad { get; set; }
+            public uint Reserved { get; set; }
+            public ushort HdrCRC { get; set; }
+
+            public RecordHeader() { }
+
+            /// <summary>
+            /// Copy constructor.
+            /// </summary>
+            public RecordHeader(RecordHeader src) {
+                CompRMethod = src.CompRMethod;
+                CompDMethod = src.CompDMethod;
+                Array.Copy(src.RawFileName, RawFileName, src.RawFileName.Length);
+                FileType = src.FileType;
+                Creator = src.Creator;
+                FndrFlags = src.FndrFlags;
+                CreationDate = src.CreationDate;
+                ModDate = src.ModDate;
+                RsrcLength = src.RsrcLength;
+                DataLength = src.DataLength;
+                CompRLength = src.CompRLength;
+                CompDLength = src.CompDLength;
+                RsrcCRC = src.RsrcCRC;
+                DataCRC = src.DataCRC;
+                RPad = src.RPad;
+                DPad = src.DPad;
+                Reserved = src.Reserved;
+                HdrCRC = src.HdrCRC;
+            }
+
+            /// <summary>
+            /// Deserializes the record header.
+            /// </summary>
+            public void Load(byte[] buf, int offset) {
+                int startOffset = offset;
+                CompRMethod = RawData.ReadU8(buf, ref offset);
+                CompDMethod = RawData.ReadU8(buf, ref offset);
+                Array.Copy(buf, offset, RawFileName, 0, RawFileName.Length);
+                offset += RawFileName.Length;
+                FileType = RawData.ReadU32BE(buf, ref offset);
+                Creator = RawData.ReadU32BE(buf, ref offset);
+                FndrFlags = RawData.ReadU16BE(buf, ref offset);
+                CreationDate = RawData.ReadU32BE(buf, ref offset);
+                ModDate = RawData.ReadU32BE(buf, ref offset);
+                RsrcLength = RawData.ReadU32BE(buf, ref offset);
+                DataLength = RawData.ReadU32BE(buf, ref offset);
+                CompRLength = RawData.ReadU32BE(buf, ref offset);
+                CompDLength = RawData.ReadU32BE(buf, ref offset);
+                RsrcCRC = RawData.ReadU16BE(buf, ref offset);
+                DataCRC = RawData.ReadU16BE(buf, ref offset);
+                RPad = RawData.ReadU8(buf, ref offset);
+                DPad = RawData.ReadU8(buf, ref offset);
+                Reserved = RawData.ReadU32BE(buf, ref offset);
+                HdrCRC = RawData.ReadU16BE(buf, ref offset);
+                Debug.Assert(offset - startOffset == LENGTH);
+            }
+
+            /// <summary>
+            /// Serializes the record header.
+            /// </summary>
+            public void Store(byte[] buf, int offset) {
+                int startOffset = offset;
+                RawData.WriteU8(buf, ref offset, CompRMethod);
+                RawData.WriteU8(buf, ref offset, CompDMethod);
+                Array.Copy(RawFileName, 0, buf, offset, RawFileName.Length);
+                offset += RawFileName.Length;
+                RawData.WriteU32BE(buf, ref offset, FileType);
+                RawData.WriteU32BE(buf, ref offset, Creator);
+                RawData.WriteU16BE(buf, ref offset, FndrFlags);
+                RawData.WriteU32BE(buf, ref offset, CreationDate);
+                RawData.WriteU32BE(buf, ref offset, ModDate);
+                RawData.WriteU32BE(buf, ref offset, RsrcLength);
+                RawData.WriteU32BE(buf, ref offset, DataLength);
+                RawData.WriteU32BE(buf, ref offset, CompRLength);
+                RawData.WriteU32BE(buf, ref offset, CompDLength);
+                RawData.WriteU16BE(buf, ref offset, RsrcCRC);
+                RawData.WriteU16BE(buf, ref offset, DataCRC);
+                RawData.WriteU8(buf, ref offset, RPad);
+                RawData.WriteU8(buf, ref offset, DPad);
+                RawData.WriteU32BE(buf, ref offset, Reserved);
+                RawData.WriteU16BE(buf, ref offset, HdrCRC);
+                Debug.Assert(offset - startOffset == LENGTH);
+            }
+        }
+        private RecordHeader mRecHdr = new RecordHeader();
 
 
         /// <summary>
@@ -264,6 +390,8 @@ namespace DiskArc.Arc {
         /// </summary>
         internal static StuffIt_FileEntry CreateNew(StuffIt archive) {
             StuffIt_FileEntry newEntry = new StuffIt_FileEntry(archive);
+            newEntry.DataPart.HasPart = false;
+            newEntry.RsrcPart.HasPart = false;
             newEntry.IsDirty = true;
             return newEntry;
         }
@@ -280,14 +408,42 @@ namespace DiskArc.Arc {
 
             StuffIt_FileEntry newEntry = new StuffIt_FileEntry(src.Archive);
             CopyFields(newEntry, src);
+
+            // Init part management.
+            newEntry.DataPart.HasPart = newEntry.HasDataFork;
+            newEntry.RsrcPart.HasPart = newEntry.HasRsrcFork;
+
+            // This should be updated when the record is copied or written.
+            newEntry.HeaderOffset = 0xcccccccc;
+
+            if (newEntry.IsDirectory) {
+                // The length fields are the sum of the lengths of the contained records, so
+                // these need to be updated if the contents change.  Rather than trying to track
+                // that, we just recalculate the values every time.
+                newEntry.mRecHdr.DataLength = 0xcccccccd;
+                newEntry.mRecHdr.CompDLength = 0xcccccccd;
+            }
+
             return newEntry;
         }
 
         /// <summary>
-        /// Copies all fields from one object to another.
+        /// Copies all fields from one object to another.  This copies data into the change object
+        /// when the transaction is opened, and back out of the change object when the transaction
+        /// is committed.
         /// </summary>
-        internal static void CopyFields(StuffIt_FileEntry newEntry, StuffIt_FileEntry src) {
-            throw new Exception("TODO");
+        internal static void CopyFields(StuffIt_FileEntry dst, StuffIt_FileEntry src) {
+            dst.mRecHdr = src.mRecHdr;
+
+            // Copy the processed filename.
+            dst.mFileName = src.mFileName;
+
+            dst.HeaderOffset = src.HeaderOffset;
+
+            // Copy HMF hierarchy.  These point to the original objects or newly-created objects,
+            // never to change objects.
+            dst.SitParent = src.SitParent;
+            dst.SitChildren = new List<StuffIt_FileEntry>(src.SitChildren);
         }
 
         /// <summary>
@@ -308,70 +464,67 @@ namespace DiskArc.Arc {
         /// <returns>True on success.</returns>
         private bool ReadRecord() {
             Stream stream = Archive.DataStream!;
-            mHeaderOffset = stream.Position;
+            HeaderOffset = stream.Position;
 
-            byte[] hdrBuf = new byte[FILE_HEADER_LEN];
+            byte[] hdrBuf = new byte[RecordHeader.LENGTH];
             try {
-                stream.ReadExactly(hdrBuf, 0, FILE_HEADER_LEN);
+                stream.ReadExactly(hdrBuf, 0, RecordHeader.LENGTH);
             } catch (EndOfStreamException) {
                 Archive.Notes.AddE("Ran off end of archive while reading file header");
                 return false;
             }
 
-            int offset = 0;
-            mCompRMethod = RawData.ReadU8(hdrBuf, ref offset);
-            mCompDMethod = RawData.ReadU8(hdrBuf, ref offset);
-            Array.Copy(hdrBuf, offset, mRawFileName, 0, mRawFileName.Length);
-            offset += mRawFileName.Length;
-            mFileType = RawData.ReadU32BE(hdrBuf, ref offset);
-            mCreator = RawData.ReadU32BE(hdrBuf, ref offset);
-            mFndrFlags = RawData.ReadU16BE(hdrBuf, ref offset);
-            mCreationDate = RawData.ReadU32BE(hdrBuf, ref offset);
-            mModDate = RawData.ReadU32BE(hdrBuf, ref offset);
-            mRsrcLength = RawData.ReadU32BE(hdrBuf, ref offset);
-            mDataLength = RawData.ReadU32BE(hdrBuf, ref offset);
-            mCompRLength = RawData.ReadU32BE(hdrBuf, ref offset);
-            mCompDLength = RawData.ReadU32BE(hdrBuf, ref offset);
-            mRsrcCRC = RawData.ReadU16BE(hdrBuf, ref offset);
-            mDataCRC = RawData.ReadU16BE(hdrBuf, ref offset);
-            mRPad = RawData.ReadU8(hdrBuf, ref offset);
-            mDPad = RawData.ReadU8(hdrBuf, ref offset);
-            mReserved = RawData.ReadU32BE(hdrBuf, ref offset);
-            mHdrCRC = RawData.ReadU16BE(hdrBuf, ref offset);
-            Debug.Assert(offset == FILE_HEADER_LEN);
+            mRecHdr.Load(hdrBuf, 0);
 
             // Convert filename to cooked form.
-            byte nameLen = mRawFileName[0];
+            byte nameLen = mRecHdr.RawFileName[0];
             if (nameLen < 1 || nameLen > MAX_FILENAME_LEN) {
                 return false;
             }
-            mFileName = MacChar.MacToUnicode(mRawFileName, 1, nameLen,
+            mFileName = MacChar.MacToUnicode(mRecHdr.RawFileName, 1, nameLen,
                 MacChar.Encoding.RomanShowCtrl);
 
             // Validate values.
-            ushort calcHdrCrc = CRC16.ARC_OnBuffer(0x0000, hdrBuf, 0, FILE_HEADER_LEN - 2);
-            if (calcHdrCrc != mHdrCRC) {
-                Archive.Notes.AddW("Corrupted header: expected CRC=$" + mHdrCRC.ToString("X4") +
-                    ", actual=$" + calcHdrCrc.ToString("X4"));
+            ushort calcHdrCrc = CRC16.ARC_OnBuffer(0x0000, hdrBuf, 0, RecordHeader.LENGTH - 2);
+            if (calcHdrCrc != mRecHdr.HdrCRC) {
+                Archive.Notes.AddW("Corrupted header: expected CRC=$" +
+                    mRecHdr.HdrCRC.ToString("X4") + ", actual=$" + calcHdrCrc.ToString("X4"));
                 IsDubious = true;
                 //return false;   // try anyway?
             }
-            if (mCompRMethod == 0 && mRsrcLength != mCompRLength) {
+            if (mRecHdr.CompRMethod == 0 && mRecHdr.RsrcLength != mRecHdr.CompRLength) {
                 Archive.Notes.AddW("Length mismatch on uncompresed rsrc fork");
                 IsDamaged = true;
             }
-            if (mCompDMethod == 0 && mDataLength != mCompDLength) {
+            if (mRecHdr.CompDMethod == 0 && mRecHdr.DataLength != mRecHdr.CompDLength) {
                 Archive.Notes.AddW("Length mismatch on uncompresed data fork");
                 IsDamaged = true;
             }
-            if (mCompRLength > stream.Length || mCompDLength > stream.Length) {
+            if (mRecHdr.CompRLength > stream.Length || mRecHdr.CompDLength > stream.Length) {
                 Archive.Notes.AddW("Entry has impossibly long fork (was archive truncated?)");
                 IsDamaged = true;
             }
+            if (mRecHdr.CompDMethod == START_FOLDER) {
+                if (mRecHdr.CompRMethod != START_FOLDER) {
+                    Archive.Notes.AddI("compDMethod != compRMethod on startFolder");
+                }
+                if (mRecHdr.RsrcLength != 0 || mRecHdr.CompRLength != 0) {
+                    Archive.Notes.AddI("Found nonzero resource lengths on startFolder entry");
+                }
+                if (mRecHdr.CompDLength == 0) {
+                    // Even for an empty folder, this should include the endFolder entry.
+                    Archive.Notes.AddW("Found zero compDLength in directory entry");
+                    IsDamaged = true;
+                }
+            } else if (mRecHdr.CompDMethod == END_FOLDER) {
+                if (mRecHdr.CompRMethod != END_FOLDER) {
+                    Archive.Notes.AddI("compDMethod != compRMethod on endFolder");
+                }
+            }
 
             // If this is not a directory entry, seek past the compressed data.
-            if (mCompDMethod != START_FOLDER && mCompDMethod != END_FOLDER) {
-                long skipLen = mCompRLength + mCompDLength;
+            if (mRecHdr.CompDMethod != START_FOLDER && mRecHdr.CompDMethod != END_FOLDER) {
+                long skipLen = mRecHdr.CompRLength + mRecHdr.CompDLength;
                 if (stream.Length - stream.Position < skipLen) {
                     Archive.Notes.AddE("Compressed data truncated");
                     return false;
@@ -394,22 +547,22 @@ namespace DiskArc.Arc {
             ushort crc;
             CompressionFormat format;
             if (IsDirectory) {
-                fileOffset = mHeaderOffset;
+                fileOffset = HeaderOffset;
                 uncompLen = compLen = 0;
                 crc = 0;
                 format = CompressionFormat.Uncompressed;
             } else if (part == FilePart.RsrcFork) {
-                fileOffset = mHeaderOffset + FILE_HEADER_LEN;
-                uncompLen = mRsrcLength;
-                compLen = mCompRLength;
-                crc = mRsrcCRC;
-                format = GetCompressionFormat(mCompRMethod);
+                fileOffset = HeaderOffset + RecordHeader.LENGTH;
+                uncompLen = mRecHdr.RsrcLength;
+                compLen = mRecHdr.CompRLength;
+                crc = mRecHdr.RsrcCRC;
+                format = GetCompressionFormat(mRecHdr.CompRMethod);
             } else if (part == FilePart.DataFork) {
-                fileOffset = mHeaderOffset + FILE_HEADER_LEN + mCompRLength;
-                uncompLen = mDataLength;
-                compLen = mCompDLength;
-                crc = mDataCRC;
-                format = GetCompressionFormat(mCompDMethod);
+                fileOffset = HeaderOffset + RecordHeader.LENGTH + mRecHdr.CompRLength;
+                uncompLen = mRecHdr.DataLength;
+                compLen = mRecHdr.CompDLength;
+                crc = mRecHdr.DataCRC;
+                format = GetCompressionFormat(mRecHdr.CompDMethod);
             } else {
                 throw new FileNotFoundException("Record does not have part: " + part);
             }
@@ -456,14 +609,14 @@ namespace DiskArc.Arc {
                 format = CompressionFormat.Uncompressed;
                 return true;
             } else if (part == FilePart.DataFork) {
-                length = mDataLength;
-                storageSize = mCompDLength;
-                format = GetCompressionFormat(mCompDMethod);
+                length = mRecHdr.DataLength;
+                storageSize = mRecHdr.CompDLength;
+                format = GetCompressionFormat(mRecHdr.CompDMethod);
                 return true;
             } else if (part == FilePart.RsrcFork) {
-                length = mRsrcLength;
-                storageSize = mCompRLength;
-                format = GetCompressionFormat(mCompRMethod);
+                length = mRecHdr.RsrcLength;
+                storageSize = mRecHdr.CompRLength;
+                format = GetCompressionFormat(mRecHdr.CompRMethod);
                 return true;
             } else {
                 length = -1;
@@ -510,7 +663,27 @@ namespace DiskArc.Arc {
                     throw new ArgumentException("Compression format " + compressFmt +
                         " not supported for this archive");
             }
-            throw new Exception("TODO");
+            PartTracker ptrk;
+            switch (part) {
+                case FilePart.DataFork:
+                    if (ChangeObject.DataPart.HasPart) {
+                        throw new ArgumentException("Record already has a data fork");
+                    }
+                    ptrk = ChangeObject.DataPart;
+                    break;
+                case FilePart.RsrcFork:
+                    if (ChangeObject.RsrcPart.HasPart) {
+                        throw new ArgumentException("Record already has a rsrc fork");
+                    }
+                    ptrk = ChangeObject.RsrcPart;
+                    break;
+                default:
+                    throw new ArgumentException("Invalid part: " + part);
+            }
+            ptrk.HasPart = true;
+            ptrk.Source = partSource;
+            ptrk.Format = compressFmt;
+            ChangeObject.IsDirty = true;
         }
 
         /// <summary>
@@ -519,27 +692,84 @@ namespace DiskArc.Arc {
         /// <param name="part">Part to delete.</param>
         internal void DeletePart(FilePart part) {
             Debug.Assert(ChangeObject != null);
+            PartTracker ptrk;
+            switch (part) {
+                case FilePart.DataFork:
+                    if (!ChangeObject.DataPart.HasPart) {
+                        throw new ArgumentException("Record does not have a data fork");
+                    }
+                    ptrk = ChangeObject.DataPart;
+                    break;
+                case FilePart.RsrcFork:
+                    if (!ChangeObject.RsrcPart.HasPart) {
+                        throw new ArgumentException("Record does not have a rsrc fork");
+                    }
+                    ptrk = ChangeObject.RsrcPart;
+                    break;
+                default:
+                    throw new ArgumentException("Invalid part: " + part);
+            }
+            ptrk.HasPart = false;
+            ptrk.Source.Dispose();
+            ptrk.Source = IPartSource.NO_SOURCE;
+            ChangeObject.IsDirty = true;
+        }
+
+        /// <summary>
+        /// Copies a full record without modifications.  Call this on the change object.
+        /// Don't use this for directories.
+        /// </summary>
+        internal void CopyRecord(Stream outputStream) {
+            Debug.Assert(OrigObject != null);
+            Debug.Assert(!IsDirectory);
+
+            // Update file offset.
+            HeaderOffset = outputStream.Position;
+
+            Stream srcStream = Archive.DataStream!;
+            FileUtil.CopyStream(srcStream, outputStream, TotalRecordLen, Archive.TmpBuf!);
+        }
+
+        /// <summary>
+        /// Writes the record header and data to the output stream.  Call this on the change
+        /// object.  For directories, we can write most of the fields but will need to set
+        /// the length values after the contained files have been added.
+        /// </summary>
+        internal void WriteRecord(Stream outputStream) {
+            Debug.Assert(OrigObject != null);
+            Debug.Assert(Archive.TmpBuf != null);
+
+            // Update file offset.
+            HeaderOffset = outputStream.Position;
+
+            // Leave room for record header.
+            // TODO
+
+            // TODO: set mCompDLength, mCompDMethod, CRCs, etc.
+
             throw new Exception("TODO");
         }
 
         /// <summary>
-        /// Writes the record header and data to the output stream.
+        /// Writes the record header for an "endFolder" record.  Most of the values will be
+        /// ignored.  Call this method on the directory object associated with "startFolder".
         /// </summary>
-        /// <remarks>
-        /// Because all I/O is deferred, we can't know the storage size of most data items until
-        /// after they have been written to the archive stream.
-        /// </remarks>
-        internal void WriteRecord(Stream? srcStream, Stream outputStream) {
-            throw new Exception("TODO");
-        }
+        internal void WriteEndFolderRecord(Stream outputStream) {
+            // Clone the startFolder values, and just update the methods.
+            RecordHeader endHdr = new RecordHeader(mRecHdr);
+            endHdr.CompDMethod = endHdr.CompRMethod = END_FOLDER;
 
+            byte[] buf = Archive.TmpBuf!;
+            endHdr.Store(buf, 0);
+            outputStream.Write(buf, 0, RecordHeader.LENGTH);
+        }
 
         /// <summary>
         /// Resets change state.
         /// </summary>
         /// <remarks>
         /// <para>This is called on the new entry objects after a transaction has completed
-        /// successfully.</para>
+        /// successfully.  It will clear the reference to the change object.</para>
         /// </remarks>
         internal void CommitChange() {
             Debug.Assert(ChangeObject != null);
@@ -548,7 +778,14 @@ namespace DiskArc.Arc {
 
         internal void DisposeSources() {
             Debug.Assert(ChangeObject != null);
-            throw new Exception("TODO");
+            if (DataPart.Source != IPartSource.NO_SOURCE) {
+                DataPart.Source.Dispose();
+                DataPart.Source = IPartSource.NO_SOURCE;
+            }
+            if (RsrcPart.Source != IPartSource.NO_SOURCE) {
+                RsrcPart.Source.Dispose();
+                RsrcPart.Source = IPartSource.NO_SOURCE;
+            }
         }
 
         /// <summary>
@@ -583,17 +820,20 @@ namespace DiskArc.Arc {
         /// <para>All characters are treated as Mac OS Roman.  Characters outside the character 
         /// set will be rejected.</para>
         /// </remarks>
-        /// <param name="fileName">New filename, which may be a partial path.</param>
+        /// <param name="pathName">New filename, which may be a partial path.</param>
         /// <exception cref="ArgumentException">Invalid filename.</exception>
-        private void SetFileName(string fileName) {
-            if (!IsFileNameValid(fileName)) {
-                throw new ArgumentException("Invalid filename: '" + fileName + "'");
+        private void SetFileName(string pathName) {
+            if (!IsFileNameValid(pathName)) {
+                throw new ArgumentException("Invalid filename: '" + pathName + "'");
             }
-            mFileName = fileName;
-            mRawFileName = new byte[fileName.Length];
-            MacChar.UnicodeToMac(fileName, mRawFileName, 0, MacChar.Encoding.RomanShowCtrl);
+            // TODO: decompose into path, use path to find or create directory entries
+            // TODO: only the final component goes into mFileName
+            string[] names = pathName.Split(SEP_CHAR);
+            Debug.Assert(false);
 
-            // TODO: deal with filename prefix for HMF
+            mFileName = pathName;   // TODO: nope
+            mRecHdr.RawFileName = new byte[pathName.Length];
+            MacChar.UnicodeToMac(pathName, mRecHdr.RawFileName, 0, MacChar.Encoding.RomanShowCtrl);
         }
 
         /// <summary>
@@ -611,6 +851,14 @@ namespace DiskArc.Arc {
             if (!MacChar.IsStringValid(fileName, MacChar.Encoding.RomanShowCtrl)) {
                 return false;       // invalid chars found
             }
+            // Check for things like ":foo" and "foo::bar".
+            string[] names = fileName.Split(SEP_CHAR);
+            foreach (string name in names) {
+                if (name.Length == 0) {
+                    return false;
+                }
+            }
+
             return true;
         }
 
@@ -627,8 +875,8 @@ namespace DiskArc.Arc {
                 throw new ArgumentException("Filename is excessively long (" +
                     rawFileName.Length + ")");
             }
-            mRawFileName = new byte[rawFileName.Length];
-            Array.Copy(rawFileName, mRawFileName, rawFileName.Length);
+            mRecHdr.RawFileName = new byte[rawFileName.Length];
+            Array.Copy(rawFileName, mRecHdr.RawFileName, rawFileName.Length);
             mFileName = MacChar.MacToUnicode(rawFileName, 0, rawFileName.Length,
                 MacChar.Encoding.RomanShowCtrl);
         }

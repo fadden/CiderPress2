@@ -208,22 +208,24 @@ namespace DiskArcTests {
                 archive.DeletePart(ulysses, FilePart.DataFork);
                 long length, storageSize;
                 CompressionFormat cfmt;
-                if (!ulysses.GetPartInfo(FilePart.DataFork, out length, out storageSize, out cfmt)) {
+                if (!ulysses.GetPartInfo(FilePart.DataFork, out length, out storageSize,
+                        out cfmt)) {
                     // This should still work, since we haven't done the commit yet.
                     throw new Exception("Data fork gone before commit");
                 }
                 Helper.ExpectLong(ulysses.DataLength, length, "length mismatch");
+
+                // Replace Ulysses with Abyss.
                 try {
                     archive.DeletePart(ulysses, FilePart.DataFork);
                     throw new Exception("Deleted same part twice");
                 } catch (FileNotFoundException) { /*expected*/ }
-
-                // Replace Ulysses with Gettysburg.
                 archive.AddPart(ulysses, FilePart.DataFork,
-                    new SimplePartSource(new MemoryStream(Patterns.sGettysburgBytes)),
+                    new SimplePartSource(new MemoryStream(Patterns.sAbyssBytes)),
                     CompressionFormat.Default);
+                // Try adding it again.
                 SimplePartSource excSource =
-                    new SimplePartSource(new MemoryStream(Patterns.sGettysburgBytes));
+                    new SimplePartSource(new MemoryStream(Patterns.sAbyssBytes));
                 try {
                     archive.AddPart(ulysses, FilePart.DataFork, excSource,
                         CompressionFormat.Default);
@@ -232,6 +234,21 @@ namespace DiskArcTests {
                     /*expected*/
                     excSource.Dispose();
                 }
+                archive.CommitTransaction(arcStream = new MemoryStream());
+
+                // Replace Abyss-nee-Ulysses with Gettysburg, to ensure we can do two changes
+                // without needing to close and reopen the archive.
+                archive.StartTransaction();
+                Helper.ExpectLong(ulysses.DataLength, Patterns.sAbyssBytes.Length,
+                    "length mismatch");
+                archive.DeletePart(ulysses, FilePart.DataFork);
+                archive.AddPart(ulysses, FilePart.DataFork,
+                    new SimplePartSource(new MemoryStream(Patterns.sGettysburgBytes)),
+                    CompressionFormat.Default);
+
+                // Remove this so everything has to shift.
+                archive.DeleteRecord(archive.FindFileEntry("Hello"));
+
                 archive.CommitTransaction(arcStream = new MemoryStream());
             }
 

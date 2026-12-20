@@ -95,7 +95,8 @@ namespace DiskArc {
         }
 
         /// <summary>
-        /// Determines whether a string is a valid filename.
+        /// Determines whether a string is a valid filename.  For an archive, filenames may be
+        /// partial paths.
         /// </summary>
         /// <param name="fileName">Filename to test.</param>
         /// <returns>True if the filename is valid.</returns>

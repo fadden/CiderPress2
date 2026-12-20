@@ -676,7 +676,10 @@ namespace DiskArc.Arc {
         /// </summary>
         //private long mPreThreadLength;
 
-        internal int PartCount { get { return mParts.Count; } }
+        /// <summary>
+        /// Number of parts in record.
+        /// </summary>
+        internal int PartCount => mParts.Count;
 
         //
         // Fields from the record header.

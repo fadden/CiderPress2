@@ -79,7 +79,7 @@ namespace DiskArc {
     }
 
     /// <summary>
-    /// Class for NO_SOURCE instance.
+    /// Class for NO_SOURCE instance.  Calling Dispose() has no effect.
     /// </summary>
     internal class NoPartSource : IPartSource {
         public void Open() {

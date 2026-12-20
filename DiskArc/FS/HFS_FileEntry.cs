@@ -932,6 +932,7 @@ namespace DiskArc.FS {
             return MacChar.MacToUnicode(rawFileName, 1, nameLen, MacChar.Encoding.RomanShowCtrl);
         }
 
+#if false
         /// <summary>
         /// Generates the "raw" HFS filename or volume name.
         /// </summary>
@@ -947,11 +948,12 @@ namespace DiskArc.FS {
                 return null;
             }
 
-            byte[] rawName = new byte[maxNameLen];
+            byte[] rawName = new byte[maxNameLen + 1];
             rawName[0] = (byte)fileName.Length;
             MacChar.UnicodeToMac(fileName, rawName, 1, MacChar.Encoding.RomanShowCtrl);
             return rawName;
         }
+#endif
 
         /// <summary>
         /// Adjusts a filename to be compatible with this filesystem, removing invalid characters
@@ -1001,7 +1003,7 @@ namespace DiskArc.FS {
             return cleaned;
         }
 
-        #endregion Filenames
+#endregion Filenames
 
         public override string ToString() {
             return "[HFS file entry: '" + mFileName + "' (ID=#0x" + EntryCNID.ToString("x4") + ")]";

@@ -1034,7 +1034,10 @@ namespace DiskArc.Arc {
             StringBuilder sb = new StringBuilder();
             sb.Append("[Zip-entry '");
             sb.Append(FileName);
-            sb.Append("']");
+            sb.Append("'");
+            //sb.Append(" FileDataOffset=");
+            //sb.Append(mCDFH.FileDataOffset);
+            sb.Append("]");
             return sb.ToString();
         }
     }

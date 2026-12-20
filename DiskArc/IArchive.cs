@@ -55,6 +55,10 @@ namespace DiskArc {
     /// <para>Some things that could be supported but currently aren't:</para>
     /// <list type="bullet">
     ///   <item>Record sorting (via Swap(record1, record2)).</item>
+    ///   <item>Explicit directory creation.  ZIP handles this by allowing the addition of an
+    ///     an zero-length entry whose name ends with '/', but most formats don't support them,
+    ///     so the API and applications ignore them.  StuffIt is an outlier: it can include an
+    ///     empty directory, but we currently have no way to add one.</item>
     /// </list>
     public interface IArchive : IDisposable, IEnumerable<IFileEntry> {
         /// <summary>
@@ -245,6 +249,8 @@ namespace DiskArc {
         /// <exception cref="InvalidOperationException">No transaction in progress.</exception>
         /// <exception cref="NotSupportedException">Cannot delete the record from a single-record
         ///  archive.</exception>
+        /// <exception cref="FileNotFoundException">Entry not found.  May be thrown if the same
+        ///  record is deleted twice in the same transaction.</exception>
         void DeleteRecord(IFileEntry entry);
 
         /// <summary>
@@ -260,7 +266,7 @@ namespace DiskArc {
         /// <para>A compression format may be selected.  Not all combinations make sense, e.g.
         /// a file compressed with LZW/2 in a Binary II archive would not be usable.  If the
         /// compression algorithm fails to make the file smaller, it will be stored without
-        /// compression.</para>
+        /// compression if the archive format allows that.</para>
         ///
         /// <para>This feels like it should be part of IFileEntry, but IFileEntry objects are
         /// intended to be passive references to file entries, and are also used by disk
@@ -270,7 +276,7 @@ namespace DiskArc {
         /// <param name="part">Which part to add.</param>
         /// <param name="partSource">Part data source.</param>
         /// <param name="compressFmt">How to compress the file.  Set to "Default" to allow the
-        ///   archive to make the selection.  The part will be stored uncompressed if it
+        ///   archive to make the selection.  The part will usually be stored uncompressed if it
         ///   doesn't get smaller.</param>
         /// <exception cref="InvalidOperationException">No transaction in progress.</exception>
         /// <exception cref="ArgumentException">Part already exists, conflicts with an existing

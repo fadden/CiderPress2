@@ -19,16 +19,18 @@ Expander, was bundled with Mac OS for several years.  The program was published 
 incarnations until it was discontinued in 2020.
 
 The file format for v1.5 was described in detail in the User's Guide, but the (significant) changes
-to later versions of the program, notably v5, have not been published.  A major update, the
-"StuffIt X" format, was introduced in 2002.  Some of the compression algorithms used are similar
-or identical to those used in other programs, but others are unique.
+to v5 were not published.  A major update, the "StuffIt X" format, was introduced in 2002.  The
+compression algorithms used in early versions of the software are identical to those used in other
+programs, but the algorithms used in later versions tend to be heavily customized.
 
 StuffIt archives found on the Internet typically use the ".sit" extension.  StuffIt X files
 use ".sitx", and self-extracting archives use ".sea".  On HFS, archives used the creator `SIT!`
-with file type `SIT!` (StuffIt 1.5), `SITD` (StuffIt 4.5) or `SIT5` (StuffIt 5.0).
+with file type `SIT!` (StuffIt 1.5), `SITD` (StuffIt 4.5) or `SIT5` (StuffIt 5.0).  Archives are
+frequently found wrapped with [MacBinary](MacBinary-notes.md), and suffixed ".sit.bin", though
+sometimes the ".bin" isn't added.
 
-Support for various compression algorithms was added over the years.  Early versions supported
-RLE, simple Huffman, and LZC.  Later versions included arithmetic encoding, LZH, BWT, and others.
+Support for various compression algorithms was added over the years.  Early versions implemented
+RLE, simple Huffman, and LZC.  Later versions used LZ77+Huffman, BWT, PPM, and others.
 
 Because the format is proprietary, very few programs (other than those developed by Aladdin or
 its successors) can unpack post-1.5 StuffIt archives.  One of the few is
@@ -75,7 +77,8 @@ File header (112 bytes):
 +$6e / 2: CRC-16/ARC of previous bytes in this header
 ```
 
-Filenames use the Macintosh character set, e.g. Mac OS Roman.
+Filenames use the Macintosh character set, e.g. Mac OS Roman.  Multiple files may have the same
+name (the application will offer to add another entry or replace the existing one).
 
 Timestamps are in HFS/MFS format, i.e. unsigned 32-bit values indicating the time in seconds since
 midnight on Jan 1, 1904, in local time.
@@ -84,7 +87,13 @@ The meaning of the compression method field is described in a later section, but
 bit 4 (the value 16) indicates an encrypted entry, while methods 32 and 33 are used to indicate
 "startFolder" and "endFolder", respectively.
 
-The resource fork is used to store file comments, in a plain-text `SitC` resource.
+The "label" feature, which allows color-coding entries, is the same as the Finder's "label"
+feature.  The value is stored in the Finder flags.
+
+There is no way to indicate that an entry doesn't have a resource fork, but it's reasonable to
+assume that an entry with a zero-length resource fork actually has no fork.
+
+The archive file's resource fork is used to store file comments, in a plain-text `SitC` resource.
 
 ### Hierarchy Maintained Folder (HMF) ###
 
@@ -97,22 +106,29 @@ HMF creates a hierarchical structure within the archive.  Folders are represente
 ending with an "endFolder" entry.  The data between the start/end entries is essentially a
 complete StuffIt archive without the archive header.
 
+Deeper hierarchies are handled by creating folder entries inside other folder entries.
+
 The "startFolder" entry has compression type 32, the "endFolder" entry has compression type 33.
 The resource fork lengths are set to zero.  The uncompressed data fork length is set to the sum
-of the uncompressed lengths of all forks in all entries, and the compressed data fork length is
-set to the total length of data contained by all entries in the folder.  This system maintains
-backward compatibility: an older version of StuffIt would see the unknown compression types, and
-skip over the folder and its contents entirely.  The `numFiles` entry in the archive header
-counts each top-level folder as a single entry for similar reasons.
+of the uncompressed lengths of all forks in all entries in the directory, and the compressed data
+fork length is set to the total length of data needed to store all entries in the folder (including
+the record headers and the endFolder header).  This system maintains backward compatibility: a
+pre-v1.5 version of StuffIt would see the unknown compression types, and skip over the folder and
+its contents entirely by seeking forward using the compressed length.  The `numFiles` entry in the
+archive header only counts the top-level folder contents for similar reasons.
 
-Subdirectories are handled by creating folder entries inside other folder entries.
+Some fields in start/end folder entries have undefined values, notably file type, creator,
+and the fork CRCs (where "undefined" means "generally nonzero values that may or may not be
+deliberately chosen or meaningful in some way").  The data length and comp data length fields in
+the endFolder entry may match up with startFolder or may be wildly different (e.g. for empty
+folders).  The filename stored in the endFolder entry may not match startFolder, and often holds
+the last top-level folder seen.
 
 
-## File Format (v5) ##
+## File Structure (v5) ##
 
-The file format generated by version 5 and later versions of StuffIt is proprietary.  Some
-information about this format has been determined through reverse-engineering, primarily by the
-contributors to the XAD/unar utility.
+The file format generated by version 5 is proprietary.  Some information about this format has
+been determined through reverse-engineering, primarily by the contributors to the XAD/unar utility.
 
 The structure has a similar feel to v1.5, with entries arranged in a hierarchical structure.
 
@@ -152,9 +168,10 @@ hash data in bytes - should be 5 - followed immediately by that many bytes of da
 If (flag & 0x40), the header contains a 16-bit count, followed by that many instances of a
 20-byte structure.  Purpose unknown.
 
-Finally, if a comment was noted earlier, the comment text will appear, followed by some pad
-bytes so the archive doesn't have to be resized if the comment gets shorter or a little longer.
-Comments use the Mac OS character set (not UTF-8), with carriage returns ($0d) as line separators.
+Finally, if a file-entry comment was noted earlier, the comment text will appear, followed by
+some pad bytes so the archive doesn't have to be resized if the comment gets shorter or a little
+longer.  Comments use the Mac OS character set (not UTF-8), with carriage returns ($0d) as line
+separators.
 
 Applications that aren't interested in the optional fields can just read the fixed-length header
 and then seek to the first entry.
@@ -213,7 +230,17 @@ This is immediately followed by a second section:
   +$xx / 5: password key data
 ```
 
-Archives generally don't have resource forks.
+The archive files themselves generally don't have resource forks.
+
+The case where the data fork length is -1 ($ffffffff) appears to be an "end folder" entry.  If
+tracking start/end folder entries is undesirable, it's possible to form the hierachy by using
+the folder entry file offset field.
+
+
+## File Structure (StuffIt X) ##
+
+The file format is proprietary.  It uses a complicated format with encoded "elements".  See
+https://code.google.com/archive/p/theunarchiver/wikis/SitxSpecs.wiki for an overview.
 
 
 ## Self-Extracting Archives ##
