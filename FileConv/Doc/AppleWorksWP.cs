@@ -524,8 +524,9 @@ namespace FileConv.Doc {
                         return chars[0];
                     } else if (chars.Length == 2) {
                         // A surrogate pair was needed.  Combine the two UTF-16 code points into
-                        // a single 32-bit value.
-                        return (uint)(chars[0] | (chars[1] << 16));
+                        // a single 32-bit value.  The high surrogate (U+D800-U+DBFF) comes first
+                        // in the string, then the low surrogate (U+DC00-U+DFFF).
+                        return (uint)((chars[0] << 16) | chars[1]);
                     } else {
                         Debug.Assert(false);
                         return '!';

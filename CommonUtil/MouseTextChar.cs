@@ -28,9 +28,10 @@ namespace CommonUtil {
         /// <param name="mtChar">MouseText character index (0-31).</param>
         /// <returns>Unicode equivalent.  UTF-16 string encoding may necessitate a surrogate
         ///   pair.</returns>
-        public static string MouseTextToUnicode(byte mtChar) {
-            if (mtChar < sMouseToUnicode.Length) {
-                return sMouseToUnicodeBMP[mtChar];
+        public static string MouseTextToUnicode(byte mtChar, bool useLegacyComputing = false) {
+            Debug.Assert(sMouseToUnicodeBMP.Length == sMouseToUnicode.Length);
+            if (mtChar < sMouseToUnicodeBMP.Length) {
+                return useLegacyComputing ? sMouseToUnicode[mtChar] : sMouseToUnicodeBMP[mtChar];
             } else {
                 Debug.Assert(false);
                 return "\u00bf";        // INVERTED QUESTION MARK
@@ -64,12 +65,17 @@ namespace CommonUtil {
         ///   <item><see href="https://www.unicode.org/L2/L2019/19025-aux-LegacyComputingSources.pdf"/></item>
         ///   <item><see href="https://www.unicode.org/L2/L2019/19025-terminals-prop.pdf"/> page 13.</item>
         /// </list>
-        /// <para>The open/closed apple glyphs for characters 0x00/0x01 "were determined to be
-        /// IP-encumbered" and not included in the set.</para>
+        /// <para>The closed/open apple glyphs for characters 0x00/0x01 "were determined to be
+        /// IP-encumbered" and not defined in the Legacy Computing set.  The red/green apple
+        /// glyphs are the most graphically appropriate, but aren't usually available in monospace
+        /// fonts, and don't really convey "open" vs. "closed".  The round white/black smiling face
+        /// glyphs (U+363A/U+263B) or fisheye/bullseye (U+25C9/U+25CE) may work out better.</para>
         /// </remarks>
         private static readonly string[] sMouseToUnicode = new string[32] {
             /*0x00*/ "\U0001F34E",      // RED APPLE
-            /*0x01*/ "\U0001F34F",      // GREEN APPLE (or U+2316 POSITION INDICATOR?)
+            //    or "\u263b",          // WHITE SMILING FACE (or U+25C9 FISHEYE?)
+            /*0x01*/ "\U0001F34F",      // GREEN APPLE
+            //    or "\u263a",          // BLACK SMILING FACE (or U+25CE BULLSEYE?)
             /*0x02*/ "\U0001FBB0",      // ARROWHEAD-SHAPED POINTER
             /*0x03*/ "\u231b",          // HOURGLASS
             /*0x04*/ "\u2713",          // CHECK MARK
@@ -113,7 +119,7 @@ namespace CommonUtil {
         /// <para>Not all fonts have glyphs for every code point, so a glyph may be pulled from
         /// a different font.  This is mostly noticeable when the glyph is missing from a
         /// monospace font.</para>
-        /// <para>Based on http://hoop-la.ca/apple2/docs/mousetext/unicode.html
+        /// <para>Originally based on http://hoop-la.ca/apple2/docs/mousetext/unicode.html
         /// (link dead, not archived).</para>
         /// </remarks>
         private static readonly string[] sMouseToUnicodeBMP = new string[32] {
