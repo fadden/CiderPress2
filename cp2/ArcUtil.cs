@@ -67,7 +67,6 @@ namespace cp2 {
                     Console.Error.WriteLine("Cannot create single-record archive files");
                     return false;
                 case FileKind.AppleLink:
-                case FileKind.StuffIt:
                 case FileKind.StuffIt5:
                     Console.Error.WriteLine("Not currently supported");
                     return false;
@@ -76,6 +75,9 @@ namespace cp2 {
                     break;
                 case FileKind.NuFX:
                     archive = NuFX.CreateArchive(parms.AppHook);
+                    break;
+                case FileKind.StuffIt:
+                    archive = StuffIt.CreateArchive(parms.AppHook);
                     break;
                 case FileKind.Zip:
                     archive = Zip.CreateArchive(parms.AppHook);

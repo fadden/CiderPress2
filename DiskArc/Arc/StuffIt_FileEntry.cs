@@ -33,7 +33,6 @@ namespace DiskArc.Arc {
         internal const int START_FOLDER = 32;
         internal const int END_FOLDER = 33;
 
-
         //
         // IFileEntry interfaces.
         //
@@ -64,7 +63,7 @@ namespace DiskArc.Arc {
             }
             set {
                 CheckChangeAllowed();
-                ChangeObject!.SetFileName(value);
+                MoveFile(value);
             }
         }
         private string mFileName = string.Empty;
@@ -220,7 +219,16 @@ namespace DiskArc.Arc {
         /// </summary>
         internal long HeaderOffset { get; private set; }
 
+        /// <summary>
+        /// "Raw" compressed data length.  Useful for getting the data length field out of a
+        /// directory record.
+        /// </summary>
         internal uint RawCompDLength => mRecHdr.CompDLength;
+
+        /// <summary>
+        /// Just the stored filename, without the prepended partial path.
+        /// </summary>
+        internal string FileNameOnly => mFileName;
 
         /// <summary>
         /// Reference to parent node in StuffIt HMF hierarchy.  Always refers to original or
@@ -241,15 +249,20 @@ namespace DiskArc.Arc {
             public bool HasPart { get; set; } = false;
             public IPartSource Source { get; set; } = IPartSource.NO_SOURCE;
             public CompressionFormat Format { get; set; } = CompressionFormat.Default;
+            public void Reset() {
+                HasPart = false;
+                Source = IPartSource.NO_SOURCE;
+                Format = CompressionFormat.Default;
+            }
         }
         internal PartTracker DataPart { get; private set; } = new PartTracker();
         internal PartTracker RsrcPart { get; private set; } = new PartTracker();
 
 
-        //
-        // Fields from the file header.  Names generally come from the StuffIt.h excerpt in the
-        // v1.5 User's Guide, which called this "struct fileHdr".
-        //
+        /// <summary>
+        /// Fields from the file header.  Names generally come from the StuffIt.h excerpt in the
+        /// v1.5 User's Guide, which called this "struct fileHdr".
+        /// </summary>
         internal class RecordHeader {
             internal const int LENGTH = 112;
 
@@ -326,7 +339,7 @@ namespace DiskArc.Arc {
             }
 
             /// <summary>
-            /// Serializes the record header.
+            /// Serializes the record header.  Updates the header CRC.
             /// </summary>
             public void Store(byte[] buf, int offset) {
                 int startOffset = offset;
@@ -348,6 +361,7 @@ namespace DiskArc.Arc {
                 RawData.WriteU8(buf, ref offset, RPad);
                 RawData.WriteU8(buf, ref offset, DPad);
                 RawData.WriteU32BE(buf, ref offset, Reserved);
+                HdrCRC = CRC16.ARC_OnBuffer(0, buf, startOffset, LENGTH - 2);
                 RawData.WriteU16BE(buf, ref offset, HdrCRC);
                 Debug.Assert(offset - startOffset == LENGTH);
             }
@@ -375,6 +389,24 @@ namespace DiskArc.Arc {
                 case START_FOLDER: return CompressionFormat.Uncompressed;
                 case END_FOLDER: return CompressionFormat.Uncompressed;
                 default: return CompressionFormat.Unknown;
+            }
+        }
+
+        /// <summary>
+        /// Converts a CompressionFormat enum value to a StuffIt compression method value.
+        /// </summary>
+        internal static byte GetMethod(CompressionFormat format) {
+            switch (format) {
+                case CompressionFormat.Uncompressed: return 0;
+                case CompressionFormat.StuffRLE: return 1;
+                case CompressionFormat.StuffLZC: return 2;
+                case CompressionFormat.StuffHuff: return 3;
+                case CompressionFormat.StuffLZAH: return 5;
+                case CompressionFormat.StuffFixedHuff: return 6;
+                case CompressionFormat.StuffMW: return 8;
+                case CompressionFormat.StuffLZHuff: return 13;
+                case CompressionFormat.StuffArsenic: return 15;
+                default: return 0xff;
             }
         }
 
@@ -487,7 +519,7 @@ namespace DiskArc.Arc {
             // Validate values.
             ushort calcHdrCrc = CRC16.ARC_OnBuffer(0x0000, hdrBuf, 0, RecordHeader.LENGTH - 2);
             if (calcHdrCrc != mRecHdr.HdrCRC) {
-                Archive.Notes.AddW("Corrupted header: expected CRC=$" +
+                Archive.Notes.AddW("Bad record header CRC: expected $" +
                     mRecHdr.HdrCRC.ToString("X4") + ", actual=$" + calcHdrCrc.ToString("X4"));
                 IsDubious = true;
                 //return false;   // try anyway?
@@ -727,13 +759,14 @@ namespace DiskArc.Arc {
             HeaderOffset = outputStream.Position;
 
             Stream srcStream = Archive.DataStream!;
+            srcStream.Position = OrigObject.HeaderOffset;
             FileUtil.CopyStream(srcStream, outputStream, TotalRecordLen, Archive.TmpBuf!);
         }
 
         /// <summary>
         /// Writes the record header and data to the output stream.  Call this on the change
         /// object.  For directories, we can write most of the fields but will need to set
-        /// the length values after the contained files have been added.
+        /// the length values later, after the contained files have been added.
         /// </summary>
         internal void WriteRecord(Stream outputStream) {
             Debug.Assert(OrigObject != null);
@@ -742,12 +775,116 @@ namespace DiskArc.Arc {
             // Update file offset.
             HeaderOffset = outputStream.Position;
 
-            // Leave room for record header.
-            // TODO
+            if (!IsDirectory) {
+                // Leave room for record header.
+                outputStream.Position += RecordHeader.LENGTH;
 
-            // TODO: set mCompDLength, mCompDMethod, CRCs, etc.
+                // Copy or compress the parts.
+                uint length, compLength;
+                ushort crc;
+                byte method;
+                WritePart(outputStream, true, out length, out method, out compLength, out crc);
+                mRecHdr.RsrcLength = length;
+                mRecHdr.CompRMethod = method;
+                mRecHdr.CompRLength = compLength;
+                mRecHdr.RsrcCRC = crc;
 
-            throw new Exception("TODO");
+                WritePart(outputStream, false, out length, out method, out compLength, out crc);
+                mRecHdr.DataLength = length;
+                mRecHdr.CompDMethod = method;
+                mRecHdr.CompDLength = compLength;
+                mRecHdr.DataCRC = crc;
+            }
+
+            // Go back and write the header.
+            long endPosn = outputStream.Position;
+            outputStream.Position = HeaderOffset;
+            mRecHdr.Store(Archive.TmpBuf!, 0);
+            outputStream.Write(Archive.TmpBuf, 0, RecordHeader.LENGTH);
+            outputStream.Position = endPosn;
+        }
+
+        /// <summary>
+        /// Writes the data or resource fork to the output file.  If the part is absent, this
+        /// does nothing and returns zero values.  If the part was unmodified, this copies the
+        /// original data.  If the part is new, this tries to write it with the desired
+        /// compression method.
+        /// </summary>
+        /// <param name="outputStream">Stream to write data to.  Will be rewound and
+        ///   truncated if compression fails.</param>
+        /// <param name="doRsrc">If true, write rsrc fork, else write data fork..</param>
+        /// <param name="length">Result: uncompressed length of data.</param>
+        /// <param name="method">Result: method used to compress data.</param>
+        /// <param name="compLength">Result: compressed length of data.</param>
+        /// <param name="crc">Result: CRC-16/ARC of uncompressed data.</param>
+        private void WritePart(Stream outputStream, bool doRsrc, out uint length,
+                out byte method, out uint compLength, out ushort crc) {
+            Debug.Assert(OrigObject != null);
+            PartTracker part = doRsrc ? RsrcPart : DataPart;
+            if (!part.HasPart) {
+                length = compLength = 0;
+                crc = 0;
+                method = 0;
+                return;
+            }
+
+            if (part.Source == IPartSource.NO_SOURCE) {
+                // Copy original unmodified data.
+                Debug.Assert(OrigObject.ChangeObject != OrigObject);
+                Debug.Assert(mRecHdr.CompRLength == OrigObject.mRecHdr.CompRLength &&
+                    mRecHdr.CompDLength == OrigObject.mRecHdr.CompDLength);
+                Stream srcStream = Archive.DataStream!;
+                srcStream.Position = doRsrc ?
+                    OrigObject.HeaderOffset + RecordHeader.LENGTH :
+                    OrigObject.HeaderOffset + RecordHeader.LENGTH + OrigObject.mRecHdr.CompRLength;
+                FileUtil.CopyStream(Archive.DataStream!, outputStream,
+                    doRsrc ? mRecHdr.CompRLength : mRecHdr.CompDLength,
+                    Archive.TmpBuf!);
+                length = doRsrc ? mRecHdr.CompRLength : mRecHdr.CompDLength;
+                compLength = doRsrc ? mRecHdr.CompRLength : mRecHdr.CompDLength;
+                crc = doRsrc ? mRecHdr.RsrcCRC : mRecHdr.DataCRC;
+                method = doRsrc ? mRecHdr.CompRMethod : mRecHdr.CompDMethod;
+                return;
+            }
+
+            // Try to compress the part.
+            Stream? compStream;
+            CompressionFormat format = (part.Format == CompressionFormat.Default) ?
+                CompressionFormat.StuffLZHuff : part.Format;
+            switch (format) {
+                case CompressionFormat.Uncompressed:
+                    compStream = null;
+                    break;
+                case CompressionFormat.StuffRLE:
+                    compStream = new RLE90Stream(outputStream, CompressionMode.Compress, true, -1);
+                    break;
+                case CompressionFormat.StuffHuff:
+                    compStream = new StuffHuffStream(outputStream, CompressionMode.Compress,
+                        true, -1);
+                    break;
+                case CompressionFormat.StuffLZC:
+                    compStream = new LZCStream(outputStream, CompressionMode.Compress, true,
+                        -1, true, 14, true);
+                    break;
+                case CompressionFormat.StuffLZHuff:
+                    compStream = new StuffLZHuffStream(outputStream, CompressionMode.Compress,
+                        true, -1, -1);
+                    break;
+                default:
+                    throw new ArgumentException("Invalid compression format " + part.Format +
+                        ": " + FileName);
+            }
+
+            Checker checker = new CheckARC(0, 0);
+            if (ArcUtil.CopyPartSource(part.Source, outputStream, compStream, checker, true,
+                    Archive.TmpBuf!, out int inputLength, out int outputLength)) {
+                method = GetMethod(format);
+            } else {
+                method = GetMethod(CompressionFormat.Uncompressed);
+            }
+            length = (uint)inputLength;
+            compLength = (uint)outputLength;
+            crc = (ushort)checker.Value;
         }
 
         /// <summary>
@@ -765,7 +902,7 @@ namespace DiskArc.Arc {
         }
 
         /// <summary>
-        /// Resets change state.
+        /// Commits and resets change state.
         /// </summary>
         /// <remarks>
         /// <para>This is called on the new entry objects after a transaction has completed
@@ -773,7 +910,18 @@ namespace DiskArc.Arc {
         /// </remarks>
         internal void CommitChange() {
             Debug.Assert(ChangeObject != null);
-            throw new Exception("TODO");
+            if (ChangeObject != this) {
+                // Not a newly-created record, copy fields back.
+                CopyFields(this, ChangeObject);
+            } else {
+                Debug.Assert(OrigObject != null);
+                OrigObject = null;
+            }
+
+            DataPart.Reset();
+            RsrcPart.Reset();
+
+            ChangeObject = null;
         }
 
         internal void DisposeSources() {
@@ -814,7 +962,9 @@ namespace DiskArc.Arc {
         }
 
         /// <summary>
-        /// Sets the "raw" and "cooked" filenames, from a string.
+        /// Sets the "raw" and "cooked" filenames, from a string.  If the path doesn't match
+        /// the current parent directory, the file will be moved, potentially to a newly-created
+        /// directory hierarchy.
         /// </summary>
         /// <remarks>
         /// <para>All characters are treated as Mac OS Roman.  Characters outside the character 
@@ -822,39 +972,59 @@ namespace DiskArc.Arc {
         /// </remarks>
         /// <param name="pathName">New filename, which may be a partial path.</param>
         /// <exception cref="ArgumentException">Invalid filename.</exception>
-        private void SetFileName(string pathName) {
+        private void MoveFile(string pathName) {
+            Debug.Assert(ChangeObject != null);     // original object, not deleted
             if (!IsFileNameValid(pathName)) {
                 throw new ArgumentException("Invalid filename: '" + pathName + "'");
             }
-            // TODO: decompose into path, use path to find or create directory entries
-            // TODO: only the final component goes into mFileName
-            string[] names = pathName.Split(SEP_CHAR);
-            Debug.Assert(false);
 
-            mFileName = pathName;   // TODO: nope
-            mRecHdr.RawFileName = new byte[pathName.Length];
-            MacChar.UnicodeToMac(pathName, mRecHdr.RawFileName, 0, MacChar.Encoding.RomanShowCtrl);
+
+            // TODO? move most of this to Archive so we can access roots, create dirs
+            //  --> maybe a FindDirectory that does traversal+creation, returns target
+            //      dir entry and end filename component
+
+            // Walk through the path components, traversing the directory tree, creating new
+            // directories as needed.
+            StuffIt_FileEntry? parent = null;
+            string[] names = pathName.Split(SEP_CHAR);
+            Debug.Assert(names.Length > 0);     // should be guaranteed by "is valid" test
+            for (int i = 0; i < names.Length - 1; i++) {
+                StuffIt_FileEntry? nextLevel = Archive.FindChangeDirByName(names[i], parent);
+                if (nextLevel == null) {
+                    // TODO: create a new directory at this position in tree
+                    Debug.Assert(false);
+                } else {
+                    parent = nextLevel;
+                }
+            }
+            if (ChangeObject.SitParent != parent) {
+                // Node has moved.
+                // TODO: remove from old parent, add to new parent; must be an Archive function?
+                Debug.Assert(false);
+            }
+
+            mFileName = names[names.Length - 1];
+            Debug.Assert(mFileName.Length < MAX_FILENAME_LEN);
+            mRecHdr.RawFileName[0] = (byte)mFileName.Length;
+            MacChar.UnicodeToMac(mFileName, mRecHdr.RawFileName, 1, MacChar.Encoding.RomanShowCtrl);
         }
 
         /// <summary>
         /// Determines whether the string is a valid StuffIt filename.
         /// </summary>
-        /// <param name="fileName">Filename to check.</param>
+        /// <param name="fileName">Filename to check.  May be a partial path.</param>
         /// <returns>True if all is well.</returns>
         public static bool IsFileNameValid(string fileName) {
             if (string.IsNullOrEmpty(fileName)) {
                 return false;       // must be at least one char
             }
-            if (fileName.Length > MAX_FILENAME_LEN) {
-                return false;       // too long
-            }
             if (!MacChar.IsStringValid(fileName, MacChar.Encoding.RomanShowCtrl)) {
                 return false;       // invalid chars found
             }
-            // Check for things like ":foo" and "foo::bar".
+            // Check for things like ":foo" and "foo::bar", and excessively long names.
             string[] names = fileName.Split(SEP_CHAR);
             foreach (string name in names) {
-                if (name.Length == 0) {
+                if (name.Length == 0 || name.Length > MAX_FILENAME_LEN) {
                     return false;
                 }
             }
@@ -865,7 +1035,7 @@ namespace DiskArc.Arc {
         /// <summary>
         /// Sets the "raw" and "cooked" filenames, from a byte array.
         /// </summary>
-        /// <param name="rawFileName">New filename, which may be a partial path.</param>
+        /// <param name="rawFileName">New filename.</param>
         /// <exception cref="ArgumentException">Invalid filename.</exception>
         private void SetFileName(byte[] rawFileName) {
             if (rawFileName.Length == 0) {
@@ -875,8 +1045,9 @@ namespace DiskArc.Arc {
                 throw new ArgumentException("Filename is excessively long (" +
                     rawFileName.Length + ")");
             }
-            mRecHdr.RawFileName = new byte[rawFileName.Length];
-            Array.Copy(rawFileName, mRecHdr.RawFileName, rawFileName.Length);
+
+            mRecHdr.RawFileName[0] = (byte)rawFileName.Length;
+            Array.Copy(rawFileName, 0, mRecHdr.RawFileName, 1, rawFileName.Length);
             mFileName = MacChar.MacToUnicode(rawFileName, 0, rawFileName.Length,
                 MacChar.Encoding.RomanShowCtrl);
         }

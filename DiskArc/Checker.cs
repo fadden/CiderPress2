@@ -67,7 +67,7 @@ namespace DiskArc {
     /// </summary>
     internal class CheckXMODEM16 : Checker {
         /// <summary>
-        /// Constructor.
+        /// Constructor for CRC-16/XMODEM.
         /// </summary>
         /// <param name="seed">Initial value for CRC (zero or 0xffff).</param>
         /// <param name="expectedValue">Expected result, if this being used for verification.
@@ -87,7 +87,7 @@ namespace DiskArc {
     /// </summary>
     internal class CheckARC : Checker {
         /// <summary>
-        /// Constructor.
+        /// Constructor for CRC-16/ARC.
         /// </summary>
         /// <param name="seed">Initial value for CRC (usually zero).</param>
         /// <param name="expectedValue">Expected result, if this being used for verification.
@@ -107,7 +107,7 @@ namespace DiskArc {
     /// </summary>
     internal class CheckCRC32 : Checker {
         /// <summary>
-        /// Constructor.
+        /// Constructor for CRC-32.
         /// </summary>
         /// <param name="seed">Initial value for CRC (usually zero).</param>
         /// <param name="expectedValue">Expected result, if this being used for verification.

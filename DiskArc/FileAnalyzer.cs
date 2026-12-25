@@ -383,7 +383,7 @@ namespace DiskArc {
                     fileKind1 = FileKind.NuFX;
                     break;
                 case ".sit":
-                    fileKind1 = FileKind.StuffIt;
+                    fileKind1 = FileKind.StuffIt;       // must be first, so we create from CLI
                     fileKind2 = FileKind.StuffIt5;
                     break;
                 case ".bny":

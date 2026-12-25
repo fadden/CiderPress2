@@ -119,8 +119,8 @@ namespace DiskArc.Comp {
             mCompBitLimit = maxBits;
             mComp_block_compress = blockMode;
 
-            if (mStuffItMode && maxBits != 14) {
-                throw new Exception("bad maxBits for StuffIt");
+            if (mStuffItMode && (maxBits != 14 || !blockMode)) {
+                throw new Exception("bad maxBits or block mode for StuffIt (must be 14/true)");
             }
 
             if (mode == CompressionMode.Compress) {

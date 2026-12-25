@@ -38,7 +38,7 @@ namespace DiskArc.Arc {
         private const string FILENAME_RULES = "Mac OS characters, partial paths separated by ':'.";
         private static readonly ArcCharacteristics sCharacteristics = new ArcCharacteristics(
             name: "StuffIt",
-            canWrite: false,        // TODO: set true
+            canWrite: true,
             hasSingleEntry: false,
             hasResourceForks: true,
             hasDiskImages: false,
@@ -60,7 +60,7 @@ namespace DiskArc.Arc {
         public Stream? DataStream { get; internal set; }
 
         public bool IsValid { get; private set; } = true;
-        public bool IsReadOnly => true || IsDubious || (DataStream != null && !DataStream.CanWrite); // TODO
+        public bool IsReadOnly => IsDubious || (DataStream != null && !DataStream.CanWrite);
         public bool IsDubious { get; internal set; }
 
         public Notes Notes { get; private set; } = new Notes();
@@ -189,6 +189,7 @@ namespace DiskArc.Arc {
             ///   the original object's tree.</param>
             public EntryIterator(List<StuffIt_FileEntry> topRecordList, bool useChangeObj) {
                 mTopEntries = topRecordList;
+                mUseChangeObj = useChangeObj;
                 Reset();
             }
 
@@ -630,7 +631,7 @@ namespace DiskArc.Arc {
                 // those values at this time.
                 //
                 List<StuffIt_FileEntry> newEditList = new List<StuffIt_FileEntry>();
-                long computedLength = 0;
+                long computedLength = ArchiveHeader.LENGTH;
                 foreach (StuffIt_FileEntry oentry in mTopEditList) {
                     StuffIt_FileEntry centry = oentry.ChangeObject!;
                     Debug.Assert(centry.SitParent == null);
@@ -651,7 +652,9 @@ namespace DiskArc.Arc {
                     }
                 }
 
-                uint archiveLength = (uint)(outputStream.Length - archiveStartOffset);
+                // Use output stream Position, not Length, as the latter will still be zero
+                // for an empty archive.
+                uint archiveLength = (uint)(outputStream.Position - archiveStartOffset);
                 Debug.Assert(archiveLength == computedLength);
 
                 // Seek back and write the archive header.
@@ -678,10 +681,36 @@ namespace DiskArc.Arc {
                 throw;
             }
 
+            // Success!  Switch to the new archive stream and swap record sets.  We don't own
+            // the archive stream, so we don't dispose of it.
 
-            //
-            throw new Exception("TODO");
-            //
+            DataStream = outputStream;
+            DataStream.Flush();
+            // Invalidate deleted records.
+            iter = new EntryIterator(mTopRecordList, false);
+            while (iter.MoveNext()) {
+                StuffIt_FileEntry oldEntry = iter.Current;
+                if (oldEntry.ChangeObject == null) {
+                    oldEntry.Invalidate();
+                }
+            }
+            mTopRecordList.Clear();
+
+            DisposeSources();
+
+            // Copy updates back into original objects, so application can keep using them.
+            iter = new EntryIterator(mTopEditList, false);
+            while (iter.MoveNext()) {
+                iter.Current.CommitChange();
+            }
+
+            // Swap lists.  Note record list was cleared earlier, so we're really just swapping
+            // them to avoid allocating a new list for next time.
+            List<StuffIt_FileEntry> tmp = mTopRecordList;
+            mTopRecordList = mTopEditList;
+            mTopEditList = tmp;
+
+            mIsTransactionOpen = false;
         }
 
         private void CommitDir(StuffIt_FileEntry dirEntry, List<StuffIt_FileEntry> list,
@@ -717,6 +746,7 @@ namespace DiskArc.Arc {
                 }
             }
 
+            Debug.Assert(false);
             // TODO: write folderEnd record
             //   - creator $ffffffff, type $100, filename equal to self
 
@@ -731,7 +761,7 @@ namespace DiskArc.Arc {
             if (!mIsTransactionOpen) {
                 return;
             }
-            DisposeSources(mTopEditList);
+            DisposeSources();
             mTopEditList.Clear();
 
             IEnumerator<StuffIt_FileEntry> iter = new EntryIterator(mTopRecordList, false);
@@ -741,7 +771,10 @@ namespace DiskArc.Arc {
             mIsTransactionOpen = false;
         }
 
-        private void DisposeSources(List<StuffIt_FileEntry> entryList) {
+        /// <summary>
+        /// Disposes of sources that were opened in the edit list.
+        /// </summary>
+        private void DisposeSources() {
             IEnumerator<StuffIt_FileEntry> iter = new EntryIterator(mTopEditList, true);
             while (iter.MoveNext()) {
                 iter.Current.DisposeSources();
@@ -816,6 +849,34 @@ namespace DiskArc.Arc {
         public void DeletePart(IFileEntry ientry, FilePart part) {
             CheckModAccess(ientry);
             ((StuffIt_FileEntry)ientry).DeletePart(part);
+        }
+
+        /// <summary>
+        /// Searches through the children of the change object of the specified parent, looking
+        /// for a directory with a matching name.
+        /// </summary>
+        /// <param name="fileName">Name of entry to find (filename only).</param>
+        /// <param name="parent">Parent entry (original object ref), or null for top
+        ///   of tree.</param>
+        /// <returns>Matching directory, or null.</returns>
+        internal StuffIt_FileEntry? FindChangeDirByName(string fileName,
+                StuffIt_FileEntry? parent) {
+            List<StuffIt_FileEntry> list;
+            if (parent == null) {
+                list = mTopEditList;
+            } else {
+                Debug.Assert(parent.ChangeObject != null);
+                list = parent.ChangeObject.SitChildren;
+            }
+            foreach (StuffIt_FileEntry oentry in list) {
+                Debug.Assert(oentry.ChangeObject != null);
+                StuffIt_FileEntry centry = oentry.ChangeObject;
+                if (string.Equals(fileName, centry.FileNameOnly,
+                        StringComparison.OrdinalIgnoreCase)) {
+                    return oentry;
+                }
+            }
+            return null;
         }
 
         // IArchive
