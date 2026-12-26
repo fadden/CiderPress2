@@ -17,7 +17,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 
 using CommonUtil;
 using DiskArc;
@@ -37,8 +36,10 @@ namespace DiskArcTests {
         private const int MAX_FILE_LENGTH = 32768;
 
         private bool VERBOSE = false;
+        private bool SAVE_COPY = false;
         private bool mHasDiskImages;
         private bool mHasRsrcForks;
+        private bool mNoDataIsEmptyData;
 
         private IArchive mArchive;
         private Random mRandom;
@@ -88,11 +89,15 @@ namespace DiskArcTests {
                 return FileName.Substring(0, NAME_CONST_LEN) ==
                     otherName.Substring(0, NAME_CONST_LEN);
             }
+
+            public override string ToString() {
+                return "[Grindarc.FileRec '" + FileName + "']";
+            }
         }
 
         // We keep track of what we expect the archive to hold, and then compare that to what
         // it actually holds.  Because changes are queued up for the next commit, our list will
-        // only match up immediately after the commit.  We need to work of our list, rather than
+        // only match up immediately after the commit.  We need to work off our list, rather than
         // the archive list, to avoid redundant operations like deleting the same file twice, and
         // to ensure that renaming a file twice works correctly.
         //
@@ -110,6 +115,14 @@ namespace DiskArcTests {
 
             mHasDiskImages = mArchive.Characteristics.HasDiskImages;
             mHasRsrcForks = mArchive.Characteristics.HasResourceForks;
+
+            // ZIP archives always have data forks and nothing else.  ShrinkIt archives can have
+            // either or both data and rsrc.  StuffIt archives don't provide a way to tell the
+            // difference between a zero-length fork and no fork, so all records effectively have
+            // a data fork even if one wasn't added.  The distinction matters here.  I don't know
+            // if it's worth defining a Characteristics field for it; for now we just explicitly
+            // test for it here.
+            mNoDataIsEmptyData = archive is DiskArc.Arc.StuffIt;
         }
 
         public void Execute(int iterations) {
@@ -160,6 +173,27 @@ namespace DiskArcTests {
                         Debug.WriteLine("Cancel numOps=" + numOps);
                     }
                     mArchive.CancelTransaction();
+                }
+
+                if (mNoDataIsEmptyData) {
+                    // After the changes are committed, every entry has a data fork.
+                    foreach (FileRec rec in mFiles) {
+                        if (rec.DataLength < 0) {
+                            rec.DataLength = 0;
+                            rec.DataCrc32 = 0;
+                        }
+                    }
+                }
+
+                if (SAVE_COPY) {
+                    const string checkFileName = @"C:\Src\test\check.sit";
+                    using (FileStream copyStream =
+                            new FileStream(checkFileName, FileMode.OpenOrCreate)) {
+                        copyStream.SetLength(0);
+                        curStream.Position = 0;
+                        FileUtil.CopyStream(curStream, copyStream, curStream.Length, mTmpBuf);
+                        Debug.WriteLine("Copied to " + checkFileName);
+                    }
                 }
 
                 Verify();
@@ -258,20 +292,28 @@ namespace DiskArcTests {
                         using ArcReadStream stream = mArchive.OpenPart(entry, FilePart.RsrcFork);
                         uint crc32 = CRC32.OnStream(stream);
                         if (crc32 != frec.RsrcCrc32) {
-                            throw new Exception("CRC32 mismatch on rsrc fork");
+                            throw new Exception("CRC32 mismatch on rsrc fork (calc=$" +
+                                crc32.ToString("x8") + " rec=$" +
+                                frec.RsrcCrc32.ToString("x8") + ")");
                         }
                     }
                     if (entries[i].DataLength != 0) {
                         using ArcReadStream stream = mArchive.OpenPart(entry, FilePart.DataFork);
                         uint crc32 = CRC32.OnStream(stream);
                         if (crc32 != frec.DataCrc32) {
-                            throw new Exception("CRC32 mismatch on data fork");
+                            throw new Exception("CRC32 mismatch on data fork (calc=$" +
+                                crc32.ToString("x8") + " rec=$" +
+                                frec.DataCrc32.ToString("x8") + ")");
                         }
                     }
                 }
             }
         }
 
+        /// <summary>
+        /// Creates a record with one fork.  For archives that support resource forks, this will
+        /// be either data or resource, but not both.
+        /// </summary>
         private void AddRecord(List<FileRec> fileList) {
             int serial = mSerial++;
 
@@ -312,7 +354,7 @@ namespace DiskArcTests {
             newRec.FileEntry = newEntry;
             fileList.Add(newRec);
             if (VERBOSE) {
-                Debug.WriteLine("Added " + newRec.FileName + ", len=" + length);
+                Debug.WriteLine("Added " + newRec.FileName + " " + part + ", len=" + length);
             }
         }
 
@@ -457,6 +499,9 @@ namespace DiskArcTests {
 
             rec.BumpFileName();
             entry.FileName = rec.FileName;
+            if (VERBOSE) {
+                Debug.WriteLine("Bumped " + entry.FileName);
+            }
         }
 
         private IPartSource GetRandomSource(int length, int serial, out uint crc32) {

@@ -935,7 +935,7 @@ namespace cp2 {
                 nonStdOpts += " --depth=" + parms.Depth;
             }
             if (parms.Wide) {
-                nonStdOpts += " --wide" + parms.Depth;
+                nonStdOpts += " --wide";
             }
             if (!parms.SkipSimple) {
                 nonStdOpts += " --no-skip-simple";

@@ -514,7 +514,8 @@ namespace DiskArc.Arc {
 
         /// <summary>
         /// True if the change object has file data.  This will be false for newly-created
-        /// entries, and entries where DeletePart was used.  Only meaningful in change objects.
+        /// entries, and entries where DeletePart was used.  Only meaningful in change objects;
+        /// will be true elsewhere.
         /// </summary>
         internal bool HasDataPart { get; private set; } = true;
 

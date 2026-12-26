@@ -16,7 +16,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 
 using AppCommon;
 using CommonUtil;
@@ -69,6 +68,15 @@ namespace DiskArcTests {
                 TestGeneral(archive, appHook);
             }
             using (IArchive archive = NuFX.CreateArchive(appHook)) {
+                TestMultiFile(archive, appHook);
+            }
+        }
+
+        public static void TestStuffIt(AppHook appHook) {
+            using (IArchive archive = StuffIt.CreateArchive(appHook)) {
+                TestGeneral(archive, appHook);
+            }
+            using (IArchive archive = StuffIt.CreateArchive(appHook)) {
                 TestMultiFile(archive, appHook);
             }
         }

@@ -185,15 +185,15 @@ namespace DiskArc.Arc {
             /// Constructor.
             /// </summary>
             /// <param name="archive">Archive to iterate over.</param>
-            /// <param name="useChangeObj">If true, use the change object's tree instead of
-            ///   the original object's tree.</param>
-            public EntryIterator(List<StuffIt_FileEntry> topRecordList, bool useChangeObj) {
+            /// <param name="useChangeObjChildren">If true, use the change object's SitChildren
+            ///   tree instead of the original object's tree.</param>
+            public EntryIterator(List<StuffIt_FileEntry> topRecordList, bool useChangeObjChildren) {
                 mTopEntries = topRecordList;
-                mUseChangeObj = useChangeObj;
+                mUseChangeObj = useChangeObjChildren;
                 Reset();
             }
 
-            // IEnumerator: current element
+            // IEnumerator: current element (always returns an original object)
             public object Current {
                 get {
                     if (mCurrent == null) {
@@ -223,15 +223,14 @@ namespace DiskArc.Arc {
                 // Pop top element.  If it's a directory, push its children on.
                 mCurrent = mStack.Pop();
                 if (mCurrent.IsDirectory) {
-                    List<StuffIt_FileEntry> children = mCurrent.SitChildren;
+                    List<StuffIt_FileEntry> children;
+                    if (mUseChangeObj) {
+                        children = mCurrent.ChangeObject!.SitChildren;
+                    } else {
+                        children = mCurrent.SitChildren;
+                    }
                     for (int i = children.Count - 1; i >= 0; i--) {
-                        if (mUseChangeObj) {
-                            StuffIt_FileEntry? cchild = children[i].ChangeObject;
-                            Debug.Assert(cchild != null);
-                            mStack.Push(cchild);
-                        } else {
-                            mStack.Push(children[i]);
-                        }
+                        mStack.Push(children[i]);
                     }
                 }
                 return true;
@@ -457,6 +456,30 @@ namespace DiskArc.Arc {
                     if (parent == null) {
                         Notes.AddW("Found spurious endFolder at top level");
                     } else {
+                        // Double-check compressed length value (mostly as a self-check).  The
+                        // length includes everything past the record header, including the
+                        // EndFolder record entry.
+                        long actualLen = DataStream.Position - parent.HeaderOffset -
+                            StuffIt_FileEntry.RecordHeader.LENGTH;
+                        if (actualLen != parent.RawCompDLength) {
+                            Notes.AddW("startFolder '" + parent.FileName +
+                                "' CompDLength mismatch: expected=" + parent.RawCompDLength +
+                                ", actual=" + actualLen);
+                            // not essential, keep going
+                        }
+                        // Double-check uncompressed length value.  Just a sum of children.
+                        actualLen = 0;
+                        foreach (StuffIt_FileEntry ent in parent.SitChildren) {
+                            actualLen += ent.RawTotalLength;
+                        }
+                        if (actualLen != parent.RawDataLength) {
+                            Notes.AddW("startFolder '" + parent.FileName +
+                                "' DataLength mismatch: expected=" + parent.RawDataLength +
+                                ", actual=" + actualLen);
+                            // not essential, keep going
+                        }
+
+                        // Move up a level in the hierarchy.
                         parent = parent.SitParent;
                     }
                     // EndFolder entries don't contain anything useful, so don't retain them.
@@ -474,6 +497,10 @@ namespace DiskArc.Arc {
                     parent = newEntry;
                 }
             }
+            if (parent != null) {
+                Notes.AddW("Final endFolder entry is missing");
+                // not essential, keep going
+            }
 
             // Quick check for over/underrun.
             if (DataStream.Position != endPosn) {
@@ -481,25 +508,10 @@ namespace DiskArc.Arc {
                     " bytes, but length declared in header is " + mArchiveHeader.FileLength);
                 // keep going
             }
-
-            // Validate compressed data length on top-level folders.  We don't rely on the value,
-            // but this helps confirm that we're generating it correctly in our own archives.
-            long nextEntryOffset = -1;
-            foreach (StuffIt_FileEntry ent in mTopRecordList) {
-                Debug.Assert(ent.SitParent == null);
-                if (nextEntryOffset != -1) {
-                    if (ent.HeaderOffset != nextEntryOffset) {
-                        Notes.AddW("Entry not at expected offset (exp=" + nextEntryOffset +
-                            ", act=" + ent.HeaderOffset + "): " + ent);
-                    } else {
-                        Debug.WriteLine("checked: " + nextEntryOffset + " " + ent);
-                    }
-                    nextEntryOffset = -1;
-                }
-                if (ent.IsDirectory) {
-                    nextEntryOffset = ent.HeaderOffset + ent.RawCompDLength;
-                    nextEntryOffset += StuffIt_FileEntry.RecordHeader.LENGTH;   // for endFolder
-                }
+            if (mArchiveHeader.TopEntryCount != mTopRecordList.Count) {
+                Notes.AddW("Top entry count mismatch: header=" + mArchiveHeader.TopEntryCount +
+                    ", actual=" + mTopRecordList.Count);
+                // keep going
             }
         }
 
@@ -545,11 +557,12 @@ namespace DiskArc.Arc {
             if (mIsTransactionOpen) {
                 throw new InvalidOperationException("Transaction is already open");
             }
+            // Initialize the "edit" list to match the record list.
             Debug.Assert(mTopEditList.Count == 0);
             foreach (StuffIt_FileEntry entry in mTopRecordList) {
                 mTopEditList.Add(entry);
             }
-            // Recursively reate objects that will receive changes.
+            // Recursively create objects that will receive changes.
             CreateChangeObjects(mTopRecordList);
             mIsTransactionOpen = true;
         }
@@ -630,17 +643,14 @@ namespace DiskArc.Arc {
                 // lengths as the sum of the lengths of the entries they contain.  We generate
                 // those values at this time.
                 //
-                List<StuffIt_FileEntry> newEditList = new List<StuffIt_FileEntry>();
                 long computedLength = ArchiveHeader.LENGTH;
                 foreach (StuffIt_FileEntry oentry in mTopEditList) {
                     StuffIt_FileEntry centry = oentry.ChangeObject!;
                     Debug.Assert(centry.SitParent == null);
 
-                    newEditList.Add(oentry);
-
                     if (oentry.IsDirectory) {
-                        CommitDir(oentry, newEditList, outputStream, out long unused1,
-                            out long storageSize);
+                        CommitDir(oentry, outputStream, out long unused1, out long storageSize);
+                        // Total size is length of directory header plus recursive contents.
                         computedLength += storageSize;
                     } else {
                         if (centry.IsDirty) {
@@ -713,26 +723,33 @@ namespace DiskArc.Arc {
             mIsTransactionOpen = false;
         }
 
-        private void CommitDir(StuffIt_FileEntry dirEntry, List<StuffIt_FileEntry> list,
-                Stream outputStream, out long totalUncompLen, out long totalStorageSize) {
+        /// <summary>
+        /// Recursively commits a directory and all of its contents.
+        /// </summary>
+        /// <param name="dirEntry">Directory entry to commit.</param>
+        /// <param name="outputStream">Archive data stream.</param>
+        /// <param name="totalUncompLen">Sum of uncompressed data/rsrc fork lengths, for all
+        ///   contained files, recursively.</param>
+        /// <param name="totalStorageSize">Total length of data required to hold the directory
+        ///   and all of its children, recursively.  This includes the record header for this
+        ///   directory.</param>
+        private void CommitDir(StuffIt_FileEntry dirEntry, Stream outputStream,
+                out long totalUncompLen, out long totalStorageSize) {
             Debug.Assert(dirEntry.IsDirectory);
             Debug.Assert(dirEntry.ChangeObject != null);
 
             // Leave space for the record header.  We can't write it until we've handled all
             // of the children.
             long headerPosn = outputStream.Position;
-            headerPosn += StuffIt_FileEntry.RecordHeader.LENGTH;
+            outputStream.Position += StuffIt_FileEntry.RecordHeader.LENGTH;
 
             long uncompLen = 0;
             long storageSize = 0;
             foreach (StuffIt_FileEntry oentry in dirEntry.ChangeObject.SitChildren) {
-                list.Add(oentry);
-
                 StuffIt_FileEntry centry = oentry.ChangeObject!;
                 Debug.Assert(centry.SitParent == dirEntry);
                 if (centry.IsDirectory) {
-                    CommitDir(oentry, list, outputStream, out long subUncompLen,
-                        out long subStorageSize);
+                    CommitDir(oentry, outputStream, out long subUncompLen, out long subStorageSize);
                     uncompLen += subUncompLen;
                     storageSize += subStorageSize;
                 } else {
@@ -745,15 +762,27 @@ namespace DiskArc.Arc {
                     storageSize += centry.TotalRecordLen;
                 }
             }
+            // The endFolder entry is included in the storage size.
+            storageSize += StuffIt_FileEntry.RecordHeader.LENGTH;
 
-            Debug.Assert(false);
-            // TODO: write folderEnd record
-            //   - creator $ffffffff, type $100, filename equal to self
+            dirEntry.SetRawDataLengths((uint)uncompLen, (uint)storageSize);
 
-            // TODO: seek back, write folderStart record, then return
+            // Write the endFolder.
+            dirEntry.WriteEndFolderRecord(outputStream);
 
+            long x = outputStream.Position - (headerPosn + StuffIt_FileEntry.RecordHeader.LENGTH);
+            Debug.Assert(storageSize == outputStream.Position -
+                (headerPosn + StuffIt_FileEntry.RecordHeader.LENGTH));
+
+            // Go back and write the startFolder.
+            long endPosn = outputStream.Position;
+            outputStream.Position = headerPosn;
+            dirEntry.WriteRecordHeader(outputStream);
+            outputStream.Position = endPosn;
+
+            // Return value includes the startFolder header.
             totalUncompLen = uncompLen;
-            totalStorageSize = storageSize;
+            totalStorageSize = storageSize + StuffIt_FileEntry.RecordHeader.LENGTH;
         }
 
         // IArchive
