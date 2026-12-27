@@ -18,17 +18,16 @@
 <div class="markdown-heading"><h2 class="heading-element">Primary Sources</h2><a aria-label="Permalink: Primary Sources" class="anchor" href="#user-content-primary-sources" id="user-content-primary-sources" name="user-content-primary-sources"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
 <ul>
 <li>
-<em>Inside Macintosh, Volume II (1985)</em> -- chapter 4, esp. page II-119+ describes the structure
+<em>Inside Macintosh, Volume II</em> (1985) -- chapter 4, esp. page II-119+ describes the structure
 of MFS.</li>
 <li>
 <em>Inside Macintosh, Volume IV</em> (1986) -- page IV-89+ has some notes about 64K ROM features.
-Apparently the 128K ROM is when HFS was introduced.  It also talks about version numbers on
-files (and their lack of usefulness).  Page IV-160+ describes the MFS structure (appears to
-be a repeat of the Volume II chapter).</li>
-<li>page IV-105 indicates that FInfo was created for MFS-era Finder, while FXInfo was added
-for HFS-era.</li>
+Apparently the 128K ROM coincided with the introduction of HFS.  It also talks about version
+numbers on files (and their lack of usefulness).  Page IV-160+ describes the MFS structure
+(appears to be a repeat of the Volume II chapter).</li>
 <li><a href="https://developer.apple.com/library/archive/samplecode/MFSLives/Introduction/Intro.html" rel="nofollow">https://developer.apple.com/library/archive/samplecode/MFSLives/Introduction/Intro.html</a></li>
 </ul>
+<p>Page IV-105 indicates that FInfo was created for MFS-era Finder, while FXInfo was added for HFS-era.</p>
 <div class="markdown-heading"><h2 class="heading-element">General</h2><a aria-label="Permalink: General" class="anchor" href="#user-content-general" id="user-content-general" name="user-content-general"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
 <p>MFS was introduced with the original Macintosh in 1984.  It was replaced with HFS in 1986, with
 the launch of the Macintosh Plus.  Support for MFS was included in the operating system until
@@ -37,17 +36,19 @@ Mac OS 8.1.</p>
 entirely within the Finder.  The filesystem itself has a single directory.</p>
 <p>Apple's 3.5" disk drives stored 524 bytes per block.  512 bytes were part of the logical block
 available to the filesystem, while the additional 12 were accessible through the disk driver.
-Files are stored in "allocation blocks", which are a multiple of 512 bytes.</p>
+This was inherited from the Lisa, and while some of the documentation suggests that MFS uses
+the "tag" bytes, in practice that doesn't seem to be the case.  Files are stored in
+"allocation blocks", which are a multiple of 512 bytes.</p>
 <div class="markdown-heading"><h2 class="heading-element">Disk Structure</h2><a aria-label="Permalink: Disk Structure" class="anchor" href="#user-content-disk-structure" id="user-content-disk-structure" name="user-content-disk-structure"><span aria-hidden="true" class="octicon octicon-link"></span></a></div>
 <p>Blocks 0 and 1 hold "system startup information" for startup disks.  On non-bootable disks, the
-blocks were filled with zeroes.</p>
+blocks are filled with zeroes.</p>
 <p>Block 2 and 3 are the Master Directory "Block" (MDB), which is comprised of the 64-byte Volume
 Information chunk and the Volume Allocation Block Map.  The Volume Information specifies how the
-disk is laid out.  The block map is an array of 12-bit values that act as both a block-in-use
+disk is laid out.  The Block Map is an array of 12-bit values that act as both a block-in-use
 indicator and a link in a file's block list.</p>
 <p>The MDB is usually followed by the file directory, which starts on block 4, and will be 12 blocks
-long on a 400KB volume.  The directory's size is fixed.  The allocation blocks used to hold files
-begin immediately after.  It's also possible to have the file directory created in the allocation
+long on a 400KB volume.  The directory cannot grow.  The allocation blocks used to hold files
+begin immediately after.  It's also possible to place the file directory in the allocation
 block area, though, in which case the blocks it lives on must be marked as in use in the block
 map (using alloc block $fff).</p>
 <p>A backup copy of the MDB blocks is stored at the end of the disk.</p>
@@ -103,7 +104,7 @@ multiple catalog blocks in memory at once.  The start of each entry is aligned t
 <p>Each entry has the form:</p>
 <pre><code>+$00 / 1: flFlags - bit 7 = 1 if entry used; bit 0 = 1 if file locked
 +$01 / 1: flTyp - version number (usually $00)
-+$02 /16: flUsrWds - Finder information; includes file type and creator
++$02 /16: flUsrWds - Finder information (FInfo); includes file type and creator
 +$12 / 4: flFlNum - unique file number
 +$16 / 2: flStBlk - first allocation block of data fork (0 if none)
 +$18 / 4: flLgLen - logical length of data fork
@@ -117,7 +118,7 @@ multiple catalog blocks in memory at once.  The start of each entry is aligned t
 </code></pre>
 <p>The filename uses the Macintosh character set, and may be up to 255 characters long.  No
 restrictions on characters are mentioned in the documentation.  Since MFS is a flat filesystem,
-even ':' should be allowed.</p>
+even ':' could be valid, but that appears to be disallowed by the operating system.</p>
 <p>File numbers start at 1 and are never re-used within a volume.</p>
 <p>The "logical" length is the actual length of the fork.  The "physical" length is the storage
 required, and is always a multiple of the allocation block size.</p>
@@ -128,13 +129,23 @@ length of the deleted entry.  This would allow un-deletion.  The MFSLives projec
 attributes==0 to mean that there are no further entries in the block, so that's the recommended
 approach.</p>
 <p>Renaming a file could necessitate relocating the entry to a different directory block.</p>
-<p>Page IV-90 in <em>Inside Macintosh: Volume IV</em> notes:</p>
+<p>With regard to filenames, Inside Macintosh: Vol II_ page II-81 says:</p>
+<blockquote>
+<p>A file name consists of any sequence of 1 to 255 printing characters, excluding colons (:).
+You can use uppercase and lowercase letters when naming files, but the File Manager ignores
+case when comparing names (it doesn't ignore diacritical marks).
+[...]
+Warning: Your application should constrain file names to fewer than 64 characters,
+because the Finder will generate an error if given a longer name.</p>
+</blockquote>
+<p>The Standard File Package routines described in Vol I limit the filename to 63 characters.</p>
+<p>This guidance was updated on page IV-90 in <em>Inside Macintosh: Volume IV</em>:</p>
 <blockquote>
 <p>The 64K ROM version of the File Manager allows file names of up to 255 characters.  File names
 should be constrained to 31 characters, however, to maintain compatibility with the 128K ROM
 version of the File Manager.</p>
 </blockquote>
-<p>With regard to the <code>flTyp</code> version number field, it continues:</p>
+<p>With regard to the <code>flTyp</code> version number field, the documentation continues:</p>
 <blockquote>
 <p>The 64K ROM version of the File Manager also allows the specification of a version number
 to distinguish between different files with the same name.  Version numbers are generally
