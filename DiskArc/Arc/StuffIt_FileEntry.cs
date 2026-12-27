@@ -79,7 +79,8 @@ namespace DiskArc.Arc {
             }
             set {
                 CheckChangeAllowed();
-                MoveFile(value);
+                ChangeObject!.SetPathName(value);
+                ChangeObject.IsDirty = true;
             }
         }
         private string mFileName = string.Empty;
@@ -98,6 +99,7 @@ namespace DiskArc.Arc {
             set {
                 CheckChangeAllowed();
                 ChangeObject!.SetFileName(value);
+                ChangeObject.IsDirty = true;
             }
         }
 
@@ -115,6 +117,7 @@ namespace DiskArc.Arc {
             set {
                 CheckChangeAllowed();
                 ChangeObject!.mRecHdr.FileType = value;
+                ChangeObject.IsDirty = true;
             }
         }
         public uint HFSCreator {
@@ -122,11 +125,12 @@ namespace DiskArc.Arc {
             set {
                 CheckChangeAllowed();
                 ChangeObject!.mRecHdr.Creator = value;
+                ChangeObject.IsDirty = true;
             }
         }
 
         public byte Access {
-            get => FileAttribs.FILE_ACCESS_UNLOCKED;    // TODO: check flags?
+            get => FileAttribs.FILE_ACCESS_UNLOCKED;    // TODO: handle "invisible" fdFlag?
             set { }
         }
         public DateTime CreateWhen {
@@ -134,6 +138,7 @@ namespace DiskArc.Arc {
             set {
                 CheckChangeAllowed();
                 ChangeObject!.mRecHdr.CreationDate = TimeStamp.ConvertDateTime_HFS(value);
+                ChangeObject.IsDirty = true;
             }
         }
         public DateTime ModWhen {
@@ -141,6 +146,7 @@ namespace DiskArc.Arc {
             set {
                 CheckChangeAllowed();
                 ChangeObject!.mRecHdr.ModDate = TimeStamp.ConvertDateTime_HFS(value);
+                ChangeObject.IsDirty = true;
             }
         }
 
@@ -445,9 +451,24 @@ namespace DiskArc.Arc {
         /// </summary>
         internal static StuffIt_FileEntry CreateNew(StuffIt archive) {
             StuffIt_FileEntry newEntry = new StuffIt_FileEntry(archive);
+            newEntry.ChangeObject = newEntry.OrigObject = newEntry;
             newEntry.DataPart.HasPart = false;
             newEntry.RsrcPart.HasPart = false;
             newEntry.IsDirty = true;
+            return newEntry;
+        }
+
+        /// <summary>
+        /// Creates a new directory entry.
+        /// </summary>
+        internal static StuffIt_FileEntry CreateNewDirectory(StuffIt archive, string fileName) {
+            StuffIt_FileEntry newEntry = CreateNew(archive);
+            newEntry.mRecHdr.CompDMethod = newEntry.mRecHdr.CompRMethod = START_FOLDER;
+            newEntry.CreateWhen = newEntry.ModWhen = DateTime.Now;
+            newEntry.HFSCreator = FileAttribs.CREATOR_CPII;
+            newEntry.SetFileName(fileName);
+            newEntry.mRecHdr.DataLength = 0xccccccc1;
+            newEntry.mRecHdr.CompDLength = 0xccccccc2;
             return newEntry;
         }
 
@@ -476,7 +497,7 @@ namespace DiskArc.Arc {
                 // these need to be updated if the contents change.  Rather than trying to track
                 // that, we just recalculate the values every time.
                 newEntry.mRecHdr.DataLength = 0xcccccccd;
-                newEntry.mRecHdr.CompDLength = 0xcccccccd;
+                newEntry.mRecHdr.CompDLength = 0xccccccce;
             }
 
             return newEntry;
@@ -795,8 +816,7 @@ namespace DiskArc.Arc {
         /// the length values later, after the contained files have been added.
         /// </summary>
         internal void WriteRecord(Stream outputStream) {
-            Debug.Assert(OrigObject != null);
-            Debug.Assert(Archive.TmpBuf != null);
+            Debug.Assert(OrigObject != null);       // this is a change object
 
             // Update file offset.
             HeaderOffset = outputStream.Position;
@@ -998,7 +1018,7 @@ namespace DiskArc.Arc {
         /// <summary>
         /// Sets the "raw" and "cooked" filenames, from a string.  If the path doesn't match
         /// the current parent directory, the file will be moved, potentially to a newly-created
-        /// directory hierarchy.
+        /// directory hierarchy.  Call on the change object.
         /// </summary>
         /// <remarks>
         /// <para>All characters are treated as Mac OS Roman.  Characters outside the character 
@@ -1006,43 +1026,15 @@ namespace DiskArc.Arc {
         /// </remarks>
         /// <param name="pathName">New filename, which may be a partial path.</param>
         /// <exception cref="ArgumentException">Invalid filename.</exception>
-        private void MoveFile(string pathName) {
-            Debug.Assert(ChangeObject != null);     // this is original object, not deleted
+        private void SetPathName(string pathName) {
+            Debug.Assert(OrigObject != null);
             if (!IsFileNameValid(pathName)) {
                 throw new ArgumentException("Invalid filename: '" + pathName + "'");
             }
 
+            Archive.MoveFile(this, pathName, out string newFileName);
 
-            // TODO? move most of this to Archive so we can access roots, create dirs
-            //  --> maybe a FindDirectory that does traversal+creation, returns target
-            //      dir entry and end filename component
-
-            // Walk through the path components, traversing the directory tree, creating new
-            // directories as needed.
-            StuffIt_FileEntry? parent = null;
-            string[] names = pathName.Split(SEP_CHAR);
-            Debug.Assert(names.Length > 0);     // should be guaranteed by "is valid" test
-            for (int i = 0; i < names.Length - 1; i++) {
-                StuffIt_FileEntry? nextLevel = Archive.FindChangeDirByName(names[i], parent);
-                if (nextLevel == null) {
-                    // TODO: create a new directory at this position in tree
-                    Debug.Assert(false);
-                } else {
-                    parent = nextLevel;
-                }
-            }
-            if (ChangeObject.SitParent != parent) {
-                // Node has moved.
-                // TODO: remove from old parent, add to new parent; must be an Archive function?
-                Debug.Assert(false);
-            }
-
-            string newFileName = names[names.Length - 1];
-            Debug.Assert(newFileName.Length < MAX_FILENAME_LEN);
-            ChangeObject.mFileName = newFileName;
-            ChangeObject.mRecHdr.RawFileName[0] = (byte)newFileName.Length;
-            MacChar.UnicodeToMac(newFileName, ChangeObject.mRecHdr.RawFileName, 1,
-                MacChar.Encoding.RomanShowCtrl);
+            SetFileName(newFileName);
         }
 
         /// <summary>
@@ -1069,9 +1061,22 @@ namespace DiskArc.Arc {
         }
 
         /// <summary>
+        /// Sets the "raw" and "cooked" filenames, from a string.
+        /// </summary>
+        /// <param name="fileName">New filename only (not a partial path).  Must be
+        ///   validated before calling.</param>
+        private void SetFileName(string fileName) {
+            Debug.Assert(fileName.Length < MAX_FILENAME_LEN);
+            mFileName = fileName;
+            mRecHdr.RawFileName[0] = (byte)fileName.Length;
+            MacChar.UnicodeToMac(fileName, mRecHdr.RawFileName, 1,
+                MacChar.Encoding.RomanShowCtrl);
+        }
+
+        /// <summary>
         /// Sets the "raw" and "cooked" filenames, from a byte array.
         /// </summary>
-        /// <param name="rawFileName">New filename.</param>
+        /// <param name="rawFileName">New filename only (not a partial path).</param>
         /// <exception cref="ArgumentException">Invalid filename.</exception>
         private void SetFileName(byte[] rawFileName) {
             if (rawFileName.Length == 0) {
@@ -1094,7 +1099,7 @@ namespace DiskArc.Arc {
             StringBuilder sb = new StringBuilder();
             sb.Append("[StuffIt-entry '");
             sb.Append(FileName);
-            sb.Append("' ");
+            sb.Append("'");
             if (IsDirectory) {
                 sb.Append(" STF");
             }

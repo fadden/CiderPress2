@@ -25,6 +25,9 @@ namespace DiskArc.Arc {
     /// NuFX archive handling.
     /// </summary>
     /// <remarks>
+    /// <para>Binary II and self-extracting archive wrappers are handled internally, rather
+    /// than through the Binary2 archive class.  Applications that don't like that behavior
+    /// can manage the wrapper themselves and open the innards.</para>
     /// <para>Missing features:</para>
     /// <list type="bullet">
     ///   <item>Add or remove Binary II and self-extracting archive wrappers.</item>

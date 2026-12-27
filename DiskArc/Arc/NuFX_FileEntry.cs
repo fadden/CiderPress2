@@ -28,6 +28,10 @@ namespace DiskArc.Arc {
     /// <summary>
     /// One record in a NuFX archive.
     /// </summary>
+    /// <remarks>
+    /// <para>There is no "dirty" flag.  While we will copy unmodified thread contents, we always
+    /// reconstruct the records and threads.</para>
+    /// </remarks>
     public class NuFX_FileEntry : IFileEntry {
         internal const char DEFAULT_FSSEP = ':';        // default value for new records
         internal const int BIG_THREAD_COUNT = 16;       // maximum reasonable thread count

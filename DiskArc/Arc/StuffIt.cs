@@ -26,6 +26,7 @@ namespace DiskArc.Arc {
     /// StuffIt archive handling, for archives in the v1.5 format.
     /// </summary>
     /// <remarks>
+    /// <para>MacBinary wrappers are handled internally, not through the MacBinary class.</para>
     /// <para>The Hierarchy Maintained Folder (HMF) approach uses a hierarchical structure, which
     /// is unusual for file archives.  The DiskArc API allows applications to treat file archive
     /// contents as a linear list of entries with partial pathnames, so we need to generate that
@@ -338,7 +339,7 @@ namespace DiskArc.Arc {
                 // We know that MacBinary headers are 128 bytes, and the data fork starts
                 // immediately, so there's no need to formally treat it as archive-in-archive.
                 // We do need to pull the length of the data fork out, because it might be
-                // followed by a resource fork.
+                // shorter than the full file (e.g. it's followed by a resource fork).
                 stream.Position = MacBinary.DATA_FORK_LEN_OFFSET;
                 streamLen = RawData.ReadU32BE(stream, out bool ok);
                 if (!ok) {
@@ -610,7 +611,7 @@ namespace DiskArc.Arc {
                 if (entry.FileName.Length == 0) {
                     throw new InvalidOperationException("Record has an empty filename");
                 }
-                if (!entry.DataPart.HasPart && !entry.RsrcPart.HasPart) {
+                if (!entry.IsDirectory && !entry.DataPart.HasPart && !entry.RsrcPart.HasPart) {
                     throw new InvalidOperationException("Record is empty: " + entry.FileName);
                 }
                 if (entry.SitParent != null && entry.SitParent.ChangeObject == null) {
@@ -627,8 +628,7 @@ namespace DiskArc.Arc {
             outputStream.SetLength(0);
             try {
                 if (mHasMacBinary) {
-                    // TODO: copy MacBinary header
-                    Debug.Assert(false);
+                    outputStream.Position += MacBinary.CHUNK_LEN;
                 }
 
                 long archiveStartOffset = outputStream.Position;
@@ -680,9 +680,7 @@ namespace DiskArc.Arc {
                 outputStream.Write(TmpBuf, 0, ArchiveHeader.LENGTH);
 
                 if (mHasMacBinary) {
-                    // TODO: update fork length in MacBinary header
-                    // TODO: copy MacBinary trailer
-                    Debug.Assert(false);
+                    WrapOutput(outputStream);
                 }
             } catch {
                 // Failed; truncate output stream so we don't have a partial archive sitting around.
@@ -709,7 +707,7 @@ namespace DiskArc.Arc {
             DisposeSources();
 
             // Copy updates back into original objects, so application can keep using them.
-            iter = new EntryIterator(mTopEditList, false);
+            iter = new EntryIterator(mTopEditList, true);
             while (iter.MoveNext()) {
                 iter.Current.CommitChange();
             }
@@ -770,7 +768,6 @@ namespace DiskArc.Arc {
             // Write the endFolder.
             dirEntry.WriteEndFolderRecord(outputStream);
 
-            long x = outputStream.Position - (headerPosn + StuffIt_FileEntry.RecordHeader.LENGTH);
             Debug.Assert(storageSize == outputStream.Position -
                 (headerPosn + StuffIt_FileEntry.RecordHeader.LENGTH));
 
@@ -783,6 +780,76 @@ namespace DiskArc.Arc {
             // Return value includes the startFolder header.
             totalUncompLen = uncompLen;
             totalStorageSize = storageSize + StuffIt_FileEntry.RecordHeader.LENGTH;
+        }
+
+        /// <summary>
+        /// Copies the MacBinary header and any trailing resource fork data, updating fields.
+        /// </summary>
+        /// <remarks>
+        /// This can't be used to add a wrapper to an archive that didn't have one before.
+        /// </remarks>
+        /// <param name="outputStream">Output stream, which must have 128 bytes reserved at
+        ///   the start for the header.</param>
+        private void WrapOutput(Stream outputStream) {
+            Debug.Assert(DataStream != null);       // must have started with an archive
+            Debug.Assert(TmpBuf != null);
+
+            //
+            // Read the header, update fields.
+            //
+            DataStream.Position = 0;
+            DataStream.ReadExactly(TmpBuf, 0, MacBinary.CHUNK_LEN);
+
+            uint origDataLen = RawData.GetU32BE(TmpBuf, MacBinary.DATA_FORK_LEN_OFFSET);
+            uint origRsrcLen = RawData.GetU32BE(TmpBuf, MacBinary.RSRC_FORK_LEN_OFFSET);
+
+            // New data fork length is the current output stream length, minus the space we
+            // set aside for the header.
+            long dataForkLen = outputStream.Length - MacBinary.CHUNK_LEN;
+            RawData.SetU32BE(TmpBuf, MacBinary.DATA_FORK_LEN_OFFSET, (uint)dataForkLen);
+            // MacBinary II and III have a CRC on the header contents.
+            ushort crc = CRC16.XMODEM_OnBuffer(0x0000, TmpBuf, 0, MacBinary.HEADER_LEN - 4);
+            RawData.SetU16BE(TmpBuf, MacBinary.CRC_OFFSET, crc);
+
+            outputStream.Position = 0;
+            outputStream.Write(TmpBuf, 0, MacBinary.CHUNK_LEN);
+
+            //
+            // Copy the resource fork, if present.  The start position of the resource fork is
+            // padded to the nearest 128-byte boundary, so we need to find that offset in the
+            // source file and copy the rest after padding the output stream.
+            //
+            // If the file doesn't have a resource fork, it might not be padded at the end.
+            //
+            long srcRsrcStart =
+                (MacBinary.CHUNK_LEN + origDataLen + 127) & ~(MacBinary.CHUNK_LEN - 1);
+            if (srcRsrcStart < DataStream.Length) {
+                // Looks like there's post-data-fork data.
+                long dstRsrcStart = (outputStream.Length + 127) & ~(MacBinary.CHUNK_LEN - 1);
+
+                DataStream.Position = srcRsrcStart;
+                outputStream.Position = dstRsrcStart;
+                FileUtil.CopyStream(DataStream, outputStream, origRsrcLen, TmpBuf);
+
+                //
+                // Copy the "info" section, if present.  This started to show up in later versions.
+                //
+                long srcInfoStart =
+                    (srcRsrcStart + origRsrcLen + 127) & ~(MacBinary.CHUNK_LEN - 1);
+                if (srcInfoStart < DataStream.Length) {
+                    // Looks like there's post-rsrc-fork data.
+                    long origInfoLen = DataStream.Length - srcInfoStart;     // grab the rest
+                    long dstInfoStart = (outputStream.Length + 127) & ~(MacBinary.CHUNK_LEN - 1);
+
+                    DataStream.Position = srcRsrcStart;
+                    outputStream.Position = dstRsrcStart;
+                    FileUtil.CopyStream(DataStream, outputStream, origInfoLen, TmpBuf);
+                }
+            }
+
+            // Pad the file to a multiple of 128 bytes.
+            long targetLength = (outputStream.Length + 127) & ~(MacBinary.CHUNK_LEN - 1);
+            outputStream.SetLength(targetLength);
         }
 
         // IArchive
@@ -816,10 +883,8 @@ namespace DiskArc.Arc {
                 throw new InvalidOperationException("Must start transaction first");
             }
             StuffIt_FileEntry newEntry = StuffIt_FileEntry.CreateNew(this);
-            newEntry.ChangeObject = newEntry;       // changes are made directly to this object
-            newEntry.OrigObject = newEntry;
-            // Object is initially added to the top.  It will be moved if needed when the pathname
-            // is set.
+            // Object is initially added at the top level of the hierarchy.  It will be moved as
+            // needed when the pathname is set.
             mTopEditList.Add(newEntry);
             return newEntry;
         }
@@ -880,32 +945,78 @@ namespace DiskArc.Arc {
             ((StuffIt_FileEntry)ientry).DeletePart(part);
         }
 
-        /// <summary>
-        /// Searches through the children of the change object of the specified parent, looking
-        /// for a directory with a matching name.
-        /// </summary>
-        /// <param name="fileName">Name of entry to find (filename only).</param>
-        /// <param name="parent">Parent entry (original object ref), or null for top
-        ///   of tree.</param>
-        /// <returns>Matching directory, or null.</returns>
-        internal StuffIt_FileEntry? FindChangeDirByName(string fileName,
-                StuffIt_FileEntry? parent) {
-            List<StuffIt_FileEntry> list;
-            if (parent == null) {
-                list = mTopEditList;
-            } else {
-                Debug.Assert(parent.ChangeObject != null);
-                list = parent.ChangeObject.SitChildren;
+        internal void MoveFile(StuffIt_FileEntry centry, string pathName, out string fileName) {
+            Debug.Assert(centry.OrigObject != null);
+            StuffIt_FileEntry? parent = null;
+            List<StuffIt_FileEntry> list = mTopEditList;
+
+            // Find the appropriate parent node in the edit-list tree, creating missing nodes
+            // as needed.
+            string[] names = pathName.Split(StuffIt_FileEntry.SEP_CHAR);
+            Debug.Assert(names.Length > 0);     // should be guaranteed by "is valid" test
+            for (int i = 0; i < names.Length - 1; i++) {
+                Debug.Assert(parent == null || parent.OrigObject != null);  // change obj or new
+                StuffIt_FileEntry? nextParent = null;
+
+                foreach (StuffIt_FileEntry ochild in list) {
+                    Debug.Assert(ochild.ChangeObject != null);
+                    StuffIt_FileEntry cchild = ochild.ChangeObject;
+                    if (string.Equals(names[i], cchild.FileNameOnly,
+                            StringComparison.OrdinalIgnoreCase)) {
+                        // Found a match; is it a directory?
+                        if (!cchild.IsDirectory) {
+                            throw new ArgumentException("Path component '" + names[i] +
+                                "' exists but is not a directory");
+                        }
+                        nextParent = cchild;
+                        break;
+                    }
+                }
+
+                if (nextParent == null) {
+                    // No match for this directory component, so we need to create it.
+                    nextParent = StuffIt_FileEntry.CreateNewDirectory(this, names[i]);
+                    nextParent.SitParent = parent;
+                    if (parent == null) {
+                        mTopEditList.Add(nextParent);
+                    } else {
+                        parent.SitChildren.Add(nextParent);
+                    }
+                }
+
+                parent = nextParent;
+                list = parent.SitChildren;
             }
-            foreach (StuffIt_FileEntry oentry in list) {
-                Debug.Assert(oentry.ChangeObject != null);
-                StuffIt_FileEntry centry = oentry.ChangeObject;
-                if (string.Equals(fileName, centry.FileNameOnly,
-                        StringComparison.OrdinalIgnoreCase)) {
-                    return oentry;
+
+            // Check to see if the node has moved to a new parent.
+            if (centry.SitParent != parent) {
+                Debug.WriteLine("Entry " + centry + " moved from " +
+                    (centry.SitParent == null ? "(root)" : centry.SitParent) + " to " +
+                    (parent == null ? "(root)" : parent));
+
+                // Remove it from the previous parent's list of children.
+                if (centry.SitParent == null) {
+                    if (!mTopEditList.Remove(centry.OrigObject)) {
+                        throw new Exception("Internal error: object not in root");
+                    }
+                } else {
+                    if (!centry.SitParent.ChangeObject!.SitChildren.Remove(centry.OrigObject)) {
+                        throw new Exception("Internal error: object not in parent");
+                    }
+                }
+
+                // Add it to the new parent's list of children.
+                if (parent == null) {
+                    mTopEditList.Add(centry.OrigObject);
+                    centry.SitParent = null;
+                } else {
+                    parent.SitChildren.Add(centry.OrigObject);
+                    centry.SitParent = parent.OrigObject;
                 }
             }
-            return null;
+
+            // Return the last component so the caller can do the rename.
+            fileName = names[names.Length - 1];
         }
 
         // IArchive
