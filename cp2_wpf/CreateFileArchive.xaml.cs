@@ -54,6 +54,16 @@ namespace cp2_wpf {
             }
         }
 
+        public bool IsChecked_StuffIt {
+            get { return (Kind == FileKind.StuffIt); }
+            set {
+                if (value) {
+                    Kind = FileKind.StuffIt;
+                }
+                OnPropertyChanged();
+            }
+        }
+
         public bool IsChecked_Zip {
             get { return (Kind == FileKind.Zip); }
             set {
@@ -73,8 +83,9 @@ namespace cp2_wpf {
             FileKind kind = AppSettings.Global.GetEnum(AppSettings.NEW_ARC_MODE, FileKind.NuFX);
             switch (kind) {
                 case FileKind.Binary2:
-                case FileKind.Zip:
                 case FileKind.NuFX:
+                case FileKind.StuffIt:
+                case FileKind.Zip:
                     Kind = kind;
                     break;
                 default:

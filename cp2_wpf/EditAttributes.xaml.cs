@@ -931,12 +931,13 @@ namespace cp2_wpf {
         /// Prepares the access flag UI during construction.
         /// </summary>
         private void PrepareAccess() {
-
             // No access flags in plain ZIP or gzip.  Technically they could have some
             // system-specific permissions in the "extra" data, but DiskArc doesn't currently
-            // support that.
+            // support that.  StuffIt doesn't have locked/unlocked but does have invisibility,
+            // but that's not currently supported in the API.
             if ((mArchiveOrFileSystem is Zip && mADFEntry == IFileEntry.NO_ENTRY) ||
-                    mArchiveOrFileSystem is GZip || mArchiveOrFileSystem is Pascal) {
+                    mArchiveOrFileSystem is GZip || mArchiveOrFileSystem is Pascal ||
+                    mArchiveOrFileSystem is StuffIt) {
                 AccessVisibility = Visibility.Collapsed;
                 return;
             }

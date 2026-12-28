@@ -30,6 +30,7 @@ limitations under the License.
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" Text="Select type of archive to create:   "/>
@@ -38,6 +39,8 @@ limitations under the License.
                          IsChecked="{Binding IsChecked_Binary2}"/>
             <RadioButton Content="ShrinkIt (NuFX)" Margin="0,2,0,0"
                          IsChecked="{Binding IsChecked_NuFX}"/>
+            <RadioButton Content="StuffIt" Margin="0,2,0,0"
+                         IsChecked="{Binding IsChecked_StuffIt}"/>
             <RadioButton Content="ZIP" Margin="0,2,0,0"
                          IsChecked="{Binding IsChecked_Zip}"/>
         </StackPanel>

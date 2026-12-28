@@ -423,6 +423,10 @@ namespace cp2_wpf {
                     ext = ".shk";
                     filter = WinUtil.FILE_FILTER_NUFX;
                     break;
+                case FileKind.StuffIt:
+                    ext = ".sit";
+                    filter = WinUtil.FILE_FILTER_STUFFIT;
+                    break;
                 case FileKind.Zip:
                     ext = ".zip";
                     filter = WinUtil.FILE_FILTER_ZIP;
@@ -456,6 +460,9 @@ namespace cp2_wpf {
                     break;
                 case FileKind.NuFX:
                     archive = NuFX.CreateArchive(AppHook);
+                    break;
+                case FileKind.StuffIt:
+                    archive = StuffIt.CreateArchive(AppHook);
                     break;
                 case FileKind.Zip:
                     archive = Zip.CreateArchive(AppHook);

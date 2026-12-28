@@ -44,6 +44,7 @@ namespace cp2_wpf {
         public const string FILE_FILTER_ISOHDV = "Simple block image (*.iso/hdv)|*.iso;*.hdv";
         public const string FILE_FILTER_NIB = "Nibble disk image (*.nib)|*.nib";
         public const string FILE_FILTER_NUFX = "ShrinkIt (NuFX) archive (*.shk)|*.shk";
+        public const string FILE_FILTER_STUFFIT = "StuffIt archive (*.sit)|*.sit";
         public const string FILE_FILTER_PNG = "PNG images (*.png)|*.png";
         public const string FILE_FILTER_PO = "Unadorned ProDOS blocks (*.po)|*.po";
         public const string FILE_FILTER_RTF = "RTF documents (*.rtf)|*.rtf";
