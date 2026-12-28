@@ -48,6 +48,7 @@ namespace cp2.Tests {
             // Generate test files.
             CreateBinary2(parms);
             CreateNuFX(parms);
+            CreateStuffIt(parms);
             CreateZip(parms);
             CreateCPM(parms);
             CreateDOS(parms);
@@ -60,6 +61,8 @@ namespace cp2.Tests {
             TestCopyToArchive("bny-out.bny", TweakForBinary2, parms);
             Console.WriteLine("*** Testing NuFX destination...");
             TestCopyToArchive("nufx-out.shk", TweakForNuFX, parms);
+            Console.WriteLine("*** Testing StuffIt destination...");
+            TestCopyToArchive("stuffit-out.sit", TweakForStuffIt, parms);
             Console.WriteLine("*** Testing ZIP destination...");
             TestCopyToArchive("zip-out.zip", TweakForZip, parms);
             Console.WriteLine("*** Testing CP/M destination...");
@@ -655,6 +658,7 @@ namespace cp2.Tests {
 
         private const string BINARY2_TEST_NAME = "bny-test.bny";
         private const string NUFX_TEST_NAME = "nufx-test.shk";
+        private const string STUFFIT_TEST_NAME = "stuffit-test.sit";
         private const string ZIP_TEST_NAME = "zip-test.zip";
         private const string DOS_TEST_NAME = "dos-test.do";
         private const string CPM_TEST_NAME = "cpm-test.do";
@@ -665,6 +669,7 @@ namespace cp2.Tests {
         private static MatrixItem[] sMatrixTestSet = new MatrixItem[] {
             new MatrixItem(BINARY2_TEST_NAME, TweakForBinary2),
             new MatrixItem(NUFX_TEST_NAME, TweakForNuFX),
+            new MatrixItem(STUFFIT_TEST_NAME, TweakForStuffIt),
             new MatrixItem(ZIP_TEST_NAME, TweakForZip),
             new MatrixItem(DOS_TEST_NAME, TweakForDOS),
             new MatrixItem(CPM_TEST_NAME, TweakForCPM),
@@ -805,7 +810,7 @@ namespace cp2.Tests {
         }
 
         private static void VerifyFile(IArchive archive, IFileEntry entry, FileDefinition expected,
-        string label, bool doTestFiles) {
+                string label, bool doTestFiles) {
             VerifyAttrs(entry, expected, label);
             if (!doTestFiles) {
                 return;
@@ -1015,6 +1020,54 @@ namespace cp2.Tests {
                 TimeStamp.ConvertDateTime_GS(nufxModWhen),
                 def.DataType, def.DataValue, def.DataLength,
                 def.RsrcType, def.RsrcValue, def.RsrcLength);
+        }
+
+        private static void CreateStuffIt(ParamsBag parms) {
+            string pathName = Path.Combine(Controller.TEST_TMP, STUFFIT_TEST_NAME);
+            using (FileStream stream = new FileStream(pathName, FileMode.CreateNew)) {
+                // Create StuffIt archive.
+                using (IArchive archive = StuffIt.CreateArchive(parms.AppHook)) {
+                    archive.StartTransaction();
+                    foreach (FileDefinition def in sAllDefs) {
+                        FileDefinition tweaked = TweakForStuffIt(def);
+                        AddFile(archive, tweaked, "StuffIt set", parms);
+                    }
+                    archive.CommitTransaction(stream);
+                }
+            }
+        }
+
+        private static FileDefinition TweakForStuffIt(FileDefinition def) {
+            string adjPathName = AdjustPathName(def.PathName, def.DirSep,
+                StuffIt.AdjustFileName, StuffIt.SCharacteristics.DefaultDirSep);
+
+            // We can't store the ProDOS types, but if we don't have HFS types then we can
+            // encode the ProDOS types in the HFS fields.
+            uint hfsType = def.HFSFileType;
+            uint hfsCreator = def.HFSCreator;
+            if (def.HFSFileType == 0 && def.HFSCreator == 0 &&
+                    (def.FileType != 0 || def.AuxType != 0)) {
+                FileAttribs.ProDOSToHFS(def.FileType, def.AuxType, out hfsType, out hfsCreator);
+            }
+            // Date range is limited.
+            uint sitCreateWhen = TimeStamp.ConvertDateTime_HFS(def.CreateWhen);
+            uint sitModWhen = TimeStamp.ConvertDateTime_HFS(def.ModWhen);
+            // Access is always unlocked.
+            byte access = (byte)ACCESS_UNLOCKED;
+            ContentType rsrcType = def.RsrcType;
+            if (def.RsrcType != ContentType.Unknown && def.RsrcLength == 0) {
+                // Treat zero-length resource forks as nonexistent.
+                rsrcType = ContentType.Unknown;
+            }
+            return new FileDefinition(adjPathName, StuffIt.SCharacteristics.DefaultDirSep,
+                0, 0,
+                hfsType, hfsCreator,
+                access,
+                TimeStamp.ConvertDateTime_HFS(sitCreateWhen),
+                TimeStamp.ConvertDateTime_HFS(sitModWhen),
+                def.DataType, def.DataValue, def.DataLength,
+                rsrcType, def.RsrcValue, def.RsrcLength);
+
         }
 
         private static void CreateZip(ParamsBag parms) {

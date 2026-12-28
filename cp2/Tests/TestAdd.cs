@@ -149,6 +149,14 @@ namespace cp2.Tests {
             CallAdd(fileName, SAMPLE_DIR, parms);
             VerifyContents(fileName, sAddTestNuFX, parms);
 
+            // Test StuffIt
+            fileName = Path.Combine(Controller.TEST_TMP, "addtest.sit");
+            if (!ArcUtil.HandleCreateFileArchive("cfa", new string[] { fileName }, parms)) {
+                throw new Exception("cfa " + fileName + " failed");
+            }
+            CallAdd(fileName, SAMPLE_DIR, parms);
+            VerifyContents(fileName, sAddTestStuffIt, parms);
+
             // Test ZIP
             fileName = Path.Combine(Controller.TEST_TMP, "addtest-mz.zip");
             if (!ArcUtil.HandleCreateFileArchive("cfa", new string[] { fileName }, parms)) {
@@ -1045,6 +1053,37 @@ namespace cp2.Tests {
                 hasProType: false, hasHfsType: false, hasCreateDate: false, hasModDate: false),
         };
 
+        // Expected contents of StuffIt archive after files added.
+        private static ExpectedContents[] sAddTestStuffIt = new ExpectedContents[] {
+            new ExpectedContents(Controller.TEST_TMP, 0, 0,
+                hasProType: false, hasHfsType: false, hasCreateDate: false, hasModDate: false),
+            new ExpectedContents(SAMPLE_DIR, 0, 0,
+                hasProType: false, hasHfsType: false, hasCreateDate: false, hasModDate: false),
+
+            new ExpectedContents(ADF_BOTH, DATA_LEN, RSRC_LEN,
+                hasProType: false, hasHfsType: true, hasCreateDate: true, hasModDate: true),
+            new ExpectedContents(ADF_DATA, DATA_LEN, -1,
+                hasProType: false, hasHfsType: true, hasCreateDate: true, hasModDate: true),
+            new ExpectedContents(Path.Combine(SAMPLE_DIR, "Part\u2022Unicode??"), DATA_LEN, RSRC_LEN,
+                hasProType: false, hasHfsType: true, hasCreateDate: true, hasModDate: true),
+            new ExpectedContents(Path.Combine(SAMPLE_DIR, "Colon?name!"), DATA_LEN, -1,
+                hasProType: false, hasHfsType: true, hasCreateDate: true, hasModDate: true),
+            new ExpectedContents(AS_RSRC_IN, 0, RSRC_LEN,
+                hasProType: false, hasHfsType: true, hasCreateDate: true, hasModDate: true),
+            new ExpectedContents(HOST_BOTH, DATA_LEN, RSRC_LEN,
+                hasProType: false, hasHfsType: true, hasCreateDate: false, hasModDate: false),
+            new ExpectedContents(HOST_DATA, DATA_LEN, -1,
+                hasProType: false, hasHfsType: true, hasCreateDate: false, hasModDate: false),
+            new ExpectedContents(NAPS_BOTH, DATA_LEN, RSRC_LEN,
+                hasProType: false, hasHfsType: true, hasCreateDate: false, hasModDate: false),
+            new ExpectedContents(NAPS_DATA, DATA_LEN, -1,
+                hasProType: false, hasHfsType: true, hasCreateDate: false, hasModDate: false),
+            new ExpectedContents(NAPS_RSRC, 0, RSRC_LEN,
+                hasProType: false, hasHfsType: true, hasCreateDate: false, hasModDate: false),
+            new ExpectedContents(PLAIN_DATA, DATA_LEN, -1,
+                hasProType: false, hasHfsType: false, hasCreateDate: false, hasModDate: false),
+        };
+
         // Expected contents of ZIP archive after files added, with --mac-zip enabled.
         private static ExpectedContents[] sAddTestMacZip = new ExpectedContents[] {
             new ExpectedContents(ADF_BOTH, DATA_LEN, -1,
@@ -1425,7 +1464,7 @@ namespace cp2.Tests {
                             entry.HFSCreator.ToString("x8") + ")");
                     }
                 }
-            } else {
+            } else if (!entry.IsDirectory) {
                 uint expFileType = 0;
                 uint expCreator = 0;
                 if (entry.HasHFSTypes && !entry.HasProDOSTypes) {

@@ -56,6 +56,9 @@ namespace cp2.Tests {
             parms.Interactive = false;
 
             try {
+                // When debugging a specific item, it can help to call ResetConsole() before
+                // the test.  The console output may be grabbed back by specific tests that
+                // want to examine the command output, so this may not always help.
                 TestNode.RunTest(parms);
                 TestCreateDiskImage.RunTest(parms);
                 TestList.RunTest(parms);
@@ -129,6 +132,23 @@ namespace cp2.Tests {
         public static void ResetConsole() {
             Console.SetOut(Stdout);
             Console.SetError(Stderr);
+        }
+
+        /// <summary>
+        /// Prints a captured console text stream.
+        /// </summary>
+        public static void PrintTextStream(MemoryStream stream, string label) {
+            Stdout.WriteLine();
+            Stdout.WriteLine("--- " + label + " ---");
+            stream.Flush();
+            stream.Position = 0;
+            char[] buf = new char[8192];
+            using (TextReader reader = new StreamReader(stream)) {
+                int actual;
+                while ((actual = reader.Read(buf, 0, buf.Length)) != 0) {
+                    Stdout.Write(buf, 0, actual);
+                }
+            }
         }
 
         /// <summary>

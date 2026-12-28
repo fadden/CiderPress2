@@ -775,13 +775,13 @@ namespace DiskArc.Arc {
             switch (part) {
                 case FilePart.DataFork:
                     if (!ChangeObject.DataPart.HasPart) {
-                        throw new ArgumentException("Record does not have a data fork");
+                        throw new FileNotFoundException("Record does not have a data fork");
                     }
                     ptrk = ChangeObject.DataPart;
                     break;
                 case FilePart.RsrcFork:
                     if (!ChangeObject.RsrcPart.HasPart) {
-                        throw new ArgumentException("Record does not have a rsrc fork");
+                        throw new FileNotFoundException("Record does not have a rsrc fork");
                     }
                     ptrk = ChangeObject.RsrcPart;
                     break;
@@ -980,18 +980,18 @@ namespace DiskArc.Arc {
 
         internal void DisposeSources() {
             Debug.Assert(ChangeObject != null);
-            if (DataPart.Source != IPartSource.NO_SOURCE) {
-                DataPart.Source.Dispose();
-                DataPart.Source = IPartSource.NO_SOURCE;
+            if (ChangeObject.DataPart.Source != IPartSource.NO_SOURCE) {
+                ChangeObject.DataPart.Source.Dispose();
+                ChangeObject.DataPart.Source = IPartSource.NO_SOURCE;
             }
-            if (RsrcPart.Source != IPartSource.NO_SOURCE) {
-                RsrcPart.Source.Dispose();
-                RsrcPart.Source = IPartSource.NO_SOURCE;
+            if (ChangeObject.RsrcPart.Source != IPartSource.NO_SOURCE) {
+                ChangeObject.RsrcPart.Source.Dispose();
+                ChangeObject.RsrcPart.Source = IPartSource.NO_SOURCE;
             }
         }
 
         /// <summary>
-        /// Invalidates the file entry object.  Called on the original set of entries after a
+        /// Invalidates the file entry object.  Called on deleted entries after a
         /// successful commit.
         /// </summary>
         internal void Invalidate() {

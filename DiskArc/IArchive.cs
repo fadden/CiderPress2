@@ -42,7 +42,8 @@ namespace DiskArc {
     /// two archive objects on the same stream, and read data from one archive object while writing
     /// to the other.</para>
     /// <para>Iterate on the archive object to get a list of all entries.  To get a simple list,
-    /// use archive.ToList() (requires "using System.Linq" to define an extension method).</para>
+    /// use archive.ToList() (requires "using System.Linq" to define an extension method).  If
+    /// a transaction is open, this will reflect the pre-transaction state.</para>
     /// </remarks>
     ///
     /// <para>All implementations must also define a file identification routine:

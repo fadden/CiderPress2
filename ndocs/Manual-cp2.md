@@ -1007,6 +1007,7 @@ Usage: `cp2 rename [options] <ext-archive> <file-in-archive> [file-in-archive...
 For file archives, this can only be used to rename a single entry.
 Recursion does not apply.  Pathname separator characters ('/' or ':')
 in `<new-name>` are automatically converted to the appropriate character.
+The only exception is StuffIt archives, which behave more like disk images.
 
 For disk images with hierarchical filesystems, this can move files between
 directories, as well as rename them.
@@ -1418,8 +1419,8 @@ as possible, for the benefit of side-by-side comparisons.
 #### `--compress` (default), `--no-compress`
 
 Enable or disable compression of files being added to a file archive.
-ZIP uses Deflate, NuFX uses LZW/2, Binary II uses Squeeze.  If disabled,
-files are stored without compression.
+ZIP uses Deflate, NuFX uses LZW/2, Binary II uses Squeeze, StuffIt uses
+LZ+Huffman.  If disabled, files are stored without compression.
 
 This option is ignored for gzip, which requires compression, and AppleSingle,
 which does not support it.  The option has no effect when adding files to a
@@ -1668,9 +1669,10 @@ of the extensions are allowed to mean more than one thing.
  - ".2mg", ".2img" - DOS-order 16-sector disks, or ProDOS-order blocks
  - ".dc", ".dc42", ".image" - DiskCopy 4.2 3.5" floppy (400KB, 720KB, 800KB, or 1440KB)
  - ".app" - Trackstar 5.25" (35- or 40-track) disk nibble image
- - ".sdk" - NuFX (ShrinkIt) disk archive
  - ".zip" - ZIP file archive
  - ".shk" - NuFX (ShrinkIt) file archive
+ - ".sdk" - NuFX (ShrinkIt) disk archive
+ - ".sit" - StuffIt archive
  - ".bny", ".bqy" - Binary II file archive
  - [".ddd" - DDD / DDDPro]
 
@@ -1684,7 +1686,6 @@ Extensions not supported for file creation:
  - ".bin", ".macbin" - MacBinary files cannot be created
  - ".bxy", ".sea", ".bse" - ShrinkIt archive with a Binary II header,
    GSHK self-extracting header, or both (not needed)
- - ".sit" - StuffIt archive
  - ".acu" - AppleLink Conversion Utility
 
 Creating 2IMG nibble images is not allowed, mainly because they offer very

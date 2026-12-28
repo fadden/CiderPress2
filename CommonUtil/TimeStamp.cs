@@ -243,7 +243,7 @@ namespace CommonUtil {
                    new DateTime(1904, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
 
         // 1-Jan-1904 to 6-Feb-2040.
-        public static readonly DateTime HFS_MIN_TIMESTAMP = ConvertDateTime_HFS(uint.MinValue);
+        public static readonly DateTime HFS_MIN_TIMESTAMP = ConvertDateTime_HFS(uint.MinValue,true);
         public static readonly DateTime HFS_MAX_TIMESTAMP = ConvertDateTime_HFS(uint.MaxValue);
 
         /// <summary>
@@ -255,7 +255,11 @@ namespace CommonUtil {
         /// </remarks>
         /// <param name="when">HFS date/time to convert.</param>
         /// <returns>DateTime object.</returns>
-        public static DateTime ConvertDateTime_HFS(uint when) {
+        public static DateTime ConvertDateTime_HFS(uint when, bool allowZero = false) {
+            if (when == 0 && !allowZero) {
+                return NO_DATE;
+            }
+
             // This calculation is harder to get right than you might expect.  If we try to
             // manually factor the current time zone in, as libhfs does, some times end up off
             // by an hour, because the daylight saving time offset of the "when" date affects the

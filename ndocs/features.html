@@ -95,12 +95,12 @@ edit blocks or sectors, and view raw tracks, as well as copy and replace whole d
     <tr> <td>MacBinary</td> <td>.bin .macbin</td> <td>read</td> <td>n/a</td> </tr>
     <tr> <td>NuFX (ShrinkIt)</td> <td>.shk .sdk .bxy .sea .bse</td> <td>full</td>
          <td>LZW/1, LZW/2, Squeeze, LZC, ZX0</td> </tr>
-    <tr> <td>StuffIt v1.5</td> <td>.sit</td> <td>read</td> <td>RLE, Huffman, LZC, LZ+Huffman</td> </tr>
-    <tr> <td>StuffIt v5</td> <td>.sit</td> <td>read (LZ+Huffman)</td> <td>LZ+Huffman</td> </tr>
+    <tr> <td>StuffIt v1.5</td> <td>.sit</td> <td>full</td> <td>RLE, Huffman, LZC, LZ+Huffman</td> </tr>
+    <tr> <td>StuffIt v5</td> <td>.sit</td> <td>read</td> <td>LZ+Huffman</td> </tr>
     <tr> <td>ZIP</td> <td>.zip</td> <td>full (includes __MACOSX handling)</td> <td>Deflate</td> </tr>
 </table>
 
-<p><b>Read</b> indicates the archives can be read, but not written.</p>
+<p><b>Read</b> indicates the archives can be read, but not created or modified.</p>
 <p><b>Add/extract</b> means that you can extract files from archives in that format, but
 you can only create new archives by extracting files <i>to</i> them.
 For example, AppleSingle and AppleDouble work this way because they're designed
@@ -112,7 +112,7 @@ as AppleSingle.</p>
 
 <p>The __MACOSX support allows files in ZIP archives to be stored with resource
 forks and HFS/ProDOS file attributes.</p>
-<p>StuffIt X (.sitx) files are not supported.</p>
+<p>StuffIt X (.sitx) files are not supported.  Encrypted archives are not supported.</p>
 
 
 <h4>Disk Images</h4>
@@ -197,7 +197,7 @@ image is supported.</p>
     </tr>
     <tr> <td>Plain text</td> <td>convert EOL and character set from DOS, ProDOS, HFS, etc.</td> </tr>
     <tr> <td>Random-access text</td> <td>configurable record length; output to CSV</td> </tr>
-    <tr> <td>Hex dump</td> <td>character portion has selectable character set; skips sparse sections</td> </tr>
+    <tr> <td>Hex dump</td> <td>character portion has selectable character set; skips sparse file sections</td> </tr>
     <tr> <td>Resource listing</td> <td>plain text; from IIgs or Macintosh resource forks</td> </tr>
     <tr> <td>Disassembly</td> <td>6502 (+undoc), 65C02, 65816; includes NiftyList annotations</td> </tr>
     <tr> <td>Object Module Format (OMF)</td> <td>file structure output as plain text</td> </tr>
@@ -253,7 +253,7 @@ directly usable on a vintage system.</p>
     <tr> <td>Pascal Textfile</td> <td>convert plain text to UCSD Pascal Textfile format</td> </tr>
 </table>
 
-<p>For plain text conversions, imported text files may be encoded with
+<p>For plain text conversions, imported files may be plain ASCII or encoded with
 UTF-8, ISO 8859-1, or CP 1252.  They can be converted to ASCII, high ASCII, or Mac OS Roman.</p>
 
 </div>

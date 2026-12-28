@@ -34,6 +34,7 @@ namespace DiskArc.Arc {
     /// can require reshuffling entries when a file's partial path is renamed.</para>
     /// <para>Even though we can generate startFolder entries as needed, we want to try to
     /// preserve the original entries to retain directory file dates.</para>
+    /// <para>If a non-empty directory is removed, the children are reparented to the top.</para>
     /// </remarks>
     public class StuffIt : IArchiveExt {
         private const string FILENAME_RULES = "Mac OS characters, partial paths separated by ':'.";
@@ -892,41 +893,41 @@ namespace DiskArc.Arc {
         // IArchive
         public void DeleteRecord(IFileEntry ientry) {
             CheckModAccess(ientry);
-            StuffIt_FileEntry entry = (StuffIt_FileEntry)ientry;
-            StuffIt_FileEntry? centry = entry.ChangeObject;
-            if (centry == null) {
-                // Already deleted.  Normally we would report an error, but it should be okay
-                // for us to just treat it as a no-op.  This can happen if the app deletes an
-                // entire directory before deleting the files in it.
-                Debug.WriteLine("Entry already deleted: " + ientry.FileName);
-                Debug.Assert(!mTopEditList.Contains(entry));
-                return;
+            StuffIt_FileEntry oentry = (StuffIt_FileEntry)ientry;
+            StuffIt_FileEntry centry = oentry.ChangeObject!;
+
+            // If this was a directory, move the children to the root.  Removing the children
+            // is also an option, but may be confusing for applications that (deliberately or
+            // inadvertently) keep using the file entry object.
+            //
+            // Refusing to delete a non-empty directory makes sense for filesystems but not here,
+            // because the application is treating the list as linear, and won't be expecting to
+            // need to do a bottom-up recursive delete.  If the user selects a group of files,
+            // they expect only the selection to be removed.
+            //
+            // Moving files to the root is simpler than moving them to the direct parent, because
+            // the parent node might have been deleted in an earlier operation.
+            if (centry.IsDirectory) {
+                foreach (StuffIt_FileEntry ochild in centry.SitChildren) {
+                    Debug.Assert(ochild.ChangeObject!.SitParent == oentry);
+                    ochild.ChangeObject!.SitParent = null;
+                    mTopEditList.Add(ochild);
+                }
+                centry.SitChildren.Clear();
             }
 
             // We need to remove the node from the change object hierarchy.
             if (centry.SitParent == null) {
-                if (!mTopEditList.Remove(entry)) {
+                if (!mTopEditList.Remove(oentry)) {
                     throw new FileNotFoundException("Entry not found (top)");
                 }
             } else {
-                if (!centry.SitParent.SitChildren.Remove(entry)) {
+                if (!centry.SitParent.ChangeObject!.SitChildren.Remove(oentry)) {
                     throw new FileNotFoundException("Entry not found (child)");
                 }
             }
-            entry.DisposeSources();
-            entry.ChangeObject = null;      // mark as deleted
-
-            // If this was a directory, delete all the children too.  We could also just move
-            // all the children to the parent.
-            //
-            // Refusing to delete a non-empty directory makes sense for filesystems but not here,
-            // because the application is treating the list as linear, and won't be expecting to
-            // need to do a bottom-up recursive delete.
-            if (entry.IsDirectory) {
-                foreach (StuffIt_FileEntry child in entry.SitChildren) {
-                    DeleteRecord(child);
-                }
-            }
+            oentry.DisposeSources();
+            oentry.ChangeObject = null;      // mark as deleted
         }
 
         // IArchive
@@ -965,7 +966,7 @@ namespace DiskArc.Arc {
                             StringComparison.OrdinalIgnoreCase)) {
                         // Found a match; is it a directory?
                         if (!cchild.IsDirectory) {
-                            throw new ArgumentException("Path component '" + names[i] +
+                            throw new IOException("Path component '" + names[i] +
                                 "' exists but is not a directory");
                         }
                         nextParent = cchild;
