@@ -206,10 +206,10 @@ Each record has two main parts:
   (if data fork length is $ffffffff, stop here)
 (if regular file)
   +$2e / 1: data fork compression method
-  +$2f / 1: password key length (should be 5)
-  +$30 / 5: password key data
+  +$2f / 1: password key length (should be 0 or 5)
+  +$30 /kl: password key data, if encrypted
 +$xx /nn: filename (UTF-8)
-(check header length field to see if next section exists)
+(check header length field at +$06 to see if next section exists)
   +$xx / 2: comment buffer length
   +$xx / 2: (unknown)
   +$xx /nn: comment data
@@ -222,16 +222,18 @@ This is immediately followed by a second section:
 +$04 / 4: file type
 +$08 / 4: creator
 +$0c / 2: Finder flags
-+$0e /??: gap of 18 or 22 bytes, based on version
++$0e /??: gap of 22 bytes if version at +$04 is 1, or 18 bytes otherwise
 (if has resource fork)
   +$xx / 4: uncompressed resource fork length
   +$xx / 4: compressed resource fork length
   +$xx / 2: resource fork CRC
   +$xx / 2: (unknown)
   +$xx / 1: resource fork compression method
-  +$xx / 1: password key length (should be 5)
-  +$xx / 5: password key data
+  +$xx / 1: password key length (should be 0 or 5)
+  +$xx /kl: password key data, if encrypted
 ```
+
+This is followed by the compressed resource fork data, then the compressed data fork data.
 
 The archive files themselves generally don't have resource forks.
 

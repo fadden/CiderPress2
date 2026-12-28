@@ -366,10 +366,11 @@ namespace DiskArc.Arc {
                     }
                 }
 
-                mDataForkOffset = stream.Position;
                 if (mHasRsrcFork) {
-                    mRsrcForkOffset = mDataForkOffset + mDataCompLen;
+                    mRsrcForkOffset = stream.Position;
+                    mDataForkOffset = stream.Position + mRsrcCompLen;
                 } else {
+                    mDataForkOffset = stream.Position;
                     mRsrcForkOffset = -1;
                 }
 

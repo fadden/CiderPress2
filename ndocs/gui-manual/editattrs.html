@@ -100,6 +100,12 @@ after a comma.  They are omitted for user zero.  For example, a file called
 but a file with the same name in user 1's space would be called <samp>FILE.TXT,1</samp>.
 You can change the user assignment by editing the file's suffix.</p>
 
+<p>StuffIt archives have an unusual structure that causes them to behave a
+little like disk images with a hierarchical filesystem.  Renaming a directory
+will update the filenames of all entries in that directory, and renaming an entry
+can cause it to move to a new directory.  Removing a directory will cause the
+files stored in it to be re-homed to the root.</p>
+
 <h4>ProDOS type</h4>
 
 <p>Only present if the format supports ProDOS file types.</p>
