@@ -53,20 +53,28 @@ namespace DiskArcTests {
         // Simple extraction test.  Relies on file CRC to spot problems.
         public static void TestExtract(AppHook appHook) {
             const int GSHK_DFORK_LEN = 112443;
-            byte[] dataBuf = new byte[GSHK_DFORK_LEN + 1];
+            const int GSHK_RFORK_LEN = 18063;
+            byte[] buf = new byte[int.Max(GSHK_DFORK_LEN, GSHK_RFORK_LEN) + 1];
 
             using (Stream dataFile = Helper.OpenTestFile(FILE2, true, appHook)) {
-                using (IArchive archive = FileAnalyzer.PrepareArchive(dataFile,
-                        FileKind.StuffIt, appHook)!) {
+                using (IArchive archive = StuffIt.OpenArchive(dataFile, appHook)) {
                     IFileEntry file1 = archive.FindFileEntry("Dir1:GSHK");
                     Helper.CheckNotes(archive, 0, 0);
                     using (ArcReadStream stream = archive.OpenPart(file1, FilePart.DataFork)) {
-                        int actual = stream.Read(dataBuf, 0, dataBuf.Length);
+                        int actual = stream.Read(buf, 0, buf.Length);
                         Helper.ExpectInt(GSHK_DFORK_LEN, actual, "GSHK data fork length");
                         if (stream.ChkResult != ArcReadStream.CheckResult.Success) {
                             throw new Exception("Checksum not verified");
                         }
                     }
+                    using (ArcReadStream stream = archive.OpenPart(file1, FilePart.RsrcFork)) {
+                        int actual = stream.Read(buf, 0, buf.Length);
+                        Helper.ExpectInt(GSHK_RFORK_LEN, actual, "GSHK rsrc fork length");
+                        if (stream.ChkResult != ArcReadStream.CheckResult.Success) {
+                            throw new Exception("Checksum not verified");
+                        }
+                    }
+
                 }
             }
         }

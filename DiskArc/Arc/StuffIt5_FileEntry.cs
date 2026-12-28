@@ -495,12 +495,12 @@ namespace DiskArc.Arc {
 
         // IFileEntry
         public int CompareFileName(string fileName) {
-            return string.Compare(mFileName, fileName, StringComparison.OrdinalIgnoreCase);
+            return string.Compare(FileName, fileName, StringComparison.OrdinalIgnoreCase);
         }
 
         // IFileEntry
         public int CompareFileName(string fileName, char fileNameSeparator) {
-            return PathName.ComparePathNames(mFileName, SEP_CHAR, fileName,
+            return PathName.ComparePathNames(FileName, SEP_CHAR, fileName,
                 fileNameSeparator, PathName.CompareAlgorithm.OrdinalIgnoreCase);
         }
 

@@ -17,6 +17,7 @@ using System;
 
 using CommonUtil;
 using DiskArc;
+using DiskArc.Arc;
 using static DiskArc.Defs;
 
 namespace DiskArcTests {
@@ -30,6 +31,7 @@ namespace DiskArcTests {
             new Helper.FileAttr("lzw-sample", 731, -1, 41, 0, 0),
             new Helper.FileAttr("rle-sample", 1213, -1, 177, 0, 0),
         };
+        private const string FILE2 = "stuffit/fancy_6.sit";
 
         // Test file recognition and basic parsing.
         public static void TestSimple(AppHook appHook) {
@@ -42,6 +44,35 @@ namespace DiskArcTests {
                 using (IArchive archive = FileAnalyzer.PrepareArchive(dataFile, kind, appHook)!) {
                     Helper.ValidateContents(archive, sFile1List);
                     Helper.CheckNotes(archive, 0, 0);
+                }
+            }
+        }
+
+        // Simple extraction test.  Relies on file CRC to spot problems.
+        public static void TestExtract(AppHook appHook) {
+            const int GSHK_DFORK_LEN = 112443;
+            const int GSHK_RFORK_LEN = 18063;
+            byte[] buf = new byte[int.Max(GSHK_DFORK_LEN, GSHK_RFORK_LEN) + 1];
+
+            using (Stream dataFile = Helper.OpenTestFile(FILE2, true, appHook)) {
+                using (IArchive archive = StuffIt5.OpenArchive(dataFile, appHook)) {
+                    IFileEntry file1 = archive.FindFileEntry("Dir1:GSHK");
+                    Helper.CheckNotes(archive, 0, 0);
+                    using (ArcReadStream stream = archive.OpenPart(file1, FilePart.DataFork)) {
+                        int actual = stream.Read(buf, 0, buf.Length);
+                        Helper.ExpectInt(GSHK_DFORK_LEN, actual, "GSHK data fork length");
+                        if (stream.ChkResult != ArcReadStream.CheckResult.Success) {
+                            throw new Exception("Checksum not verified");
+                        }
+                    }
+                    using (ArcReadStream stream = archive.OpenPart(file1, FilePart.RsrcFork)) {
+                        int actual = stream.Read(buf, 0, buf.Length);
+                        Helper.ExpectInt(GSHK_RFORK_LEN, actual, "GSHK rsrc fork length");
+                        if (stream.ChkResult != ArcReadStream.CheckResult.Success) {
+                            throw new Exception("Checksum not verified");
+                        }
+                    }
+
                 }
             }
         }

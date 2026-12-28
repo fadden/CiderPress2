@@ -235,8 +235,6 @@ This is immediately followed by a second section:
 
 This is followed by the compressed resource fork data, then the compressed data fork data.
 
-The archive files themselves generally don't have resource forks.
-
 The case where the data fork length is -1 ($ffffffff) appears to be an "end folder" entry.  If
 tracking start/end folder entries is undesirable, it's possible to form the hierachy by using
 the folder entry file offset field as a pointer.
