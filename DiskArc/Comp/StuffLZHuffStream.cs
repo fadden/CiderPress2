@@ -646,7 +646,7 @@ namespace DiskArc.Comp {
         /// multiple encoding trees.
         /// </summary>
         private void ReadHeader() {
-            int firstByte = mExpBitReader!.ReadByte();
+            int firstByte = mExpBitReader!.ReadByteLE();
             int index = firstByte >> 4;
             if (index < 0 || index > 5) {
                 throw new InvalidDataException("Unexpected configuration byte: $" +

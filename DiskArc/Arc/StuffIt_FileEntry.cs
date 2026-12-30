@@ -674,6 +674,10 @@ namespace DiskArc.Arc {
                     expander = new StuffLZHuffStream(Archive.DataStream, CompressionMode.Decompress,
                         true, compLen, -1);
                     break;
+                case CompressionFormat.StuffArsenic:
+                    expander = new ArsenicStream(Archive.DataStream, CompressionMode.Decompress,
+                        true, compLen);
+                    break;
                 default:
                     throw new NotSupportedException("Compression format not supported");
             }
@@ -738,6 +742,8 @@ namespace DiskArc.Arc {
                 case CompressionFormat.StuffHuff:
                 case CompressionFormat.StuffLZHuff:
                     break;
+                case CompressionFormat.StuffArsenic:
+                    throw new ArgumentException("Better/Arsenic compression not implemented");
                 default:
                     throw new ArgumentException("Compression format " + compressFmt +
                         " not supported for this archive");
@@ -924,6 +930,7 @@ namespace DiskArc.Arc {
                     compStream = new StuffLZHuffStream(outputStream, CompressionMode.Compress,
                         true, -1, -1);
                     break;
+                case CompressionFormat.StuffArsenic:
                 default:
                     throw new ArgumentException("Invalid compression format " + part.Format +
                         ": " + FileName);

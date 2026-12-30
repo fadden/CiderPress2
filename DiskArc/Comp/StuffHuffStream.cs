@@ -219,7 +219,7 @@ namespace DiskArc.Comp {
         #region Compress
 
         private MemoryStream? mCompCacheStream;
-        private byte[] mCompData = RawData.EMPTY_BYTE_ARRAY;
+        private byte[] mCompData = Array.Empty<byte>();
         private int mCompLen;
 
         private int mCompBitCount;      // bsCnt - number of bits free in current byte

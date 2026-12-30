@@ -21,9 +21,10 @@ namespace DiskArc.Comp {
     /// Writes bits to a data stream.
     /// </summary>
     public class BitWriter {
+        private const int MIN_BITS = 56;    // number of bits we allow in a single write op
         private Stream mStream;
         private int mBitCount;
-        private uint mBits;
+        private ulong mBits;
 
         /// <summary>
         /// Constructor.
@@ -36,16 +37,41 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
+        /// Writes multiple bits, starting with the most significant bit.
+        /// </summary>
+        /// <param name="bits">Data bits.</param>
+        /// <param name="count">Number of bits to write (max 56).</param>
+        public void WriteBitsBE(ulong bits, int count) {
+            Debug.Assert(count >= 0 && count <= MIN_BITS);
+            Debug.Assert(mBitCount >= 0);   // don't write after Finish()
+            mBits |= bits << (MIN_BITS + 8 - mBitCount - count);
+            mBitCount += count;
+            while (mBitCount >= 8) {        // write full bytes to stream, from the big end
+                mStream.WriteByte((byte)(mBits >> MIN_BITS));
+                mBits <<= 8;
+                mBitCount -= 8;
+            }
+        }
+
+        /// <summary>
+        /// Writes one byte to the output.
+        /// </summary>
+        public void WriteByteBE(byte by) {
+            WriteBitsBE(by, 8);
+        }
+
+
+        /// <summary>
         /// Writes multiple bits, starting with the least significant bit.
         /// </summary>
         /// <param name="bits">Data bits.</param>
-        /// <param name="count">Number of bits to write (max 24).</param>
-        public void WriteBitsLE(uint bits, int count) {
-            Debug.Assert(count >= 0 && count <= 24);    // limit ensures fit within 32-bit uint
+        /// <param name="count">Number of bits to write (max 56).</param>
+        public void WriteBitsLE(ulong bits, int count) {
+            Debug.Assert(count >= 0 && count <= MIN_BITS);
             Debug.Assert(mBitCount >= 0);   // don't write after Finish()
-            mBits |= bits << mBitCount;
+            mBits |= bits << mBitCount;     // merge all bits into buffer
             mBitCount += count;
-            while (mBitCount >= 8) {
+            while (mBitCount >= 8) {        // write full bytes to stream
                 mStream.WriteByte((byte)mBits);
                 mBits >>= 8;
                 mBitCount -= 8;

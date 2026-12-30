@@ -366,7 +366,7 @@ namespace DiskArc.Comp {
         /// indicating that all data has been provided.
         /// </summary>
         private void FinishCompression() {
-            DoEncode(RawData.EMPTY_BYTE_ARRAY, 0, 0, true);
+            DoEncode(Array.Empty<byte>(), 0, 0, true);
             EncodeEnd();
 
             if (mIncludeLen) {

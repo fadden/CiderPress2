@@ -653,7 +653,7 @@ namespace DiskArc.Comp {
 
         #region Expand
 
-        private byte[] mExpInput = RawData.EMPTY_BYTE_ARRAY;    // buffer for reading header
+        private byte[] mExpInput = Array.Empty<byte>(); // buffer for reading header
         private int mExpInputLen;           // bytes in header buffer
 
         private bool mExpHeaderRead;
@@ -681,7 +681,7 @@ namespace DiskArc.Comp {
         /// In C this was an array of struct { short child[2]; }, but that's awkward in C#,
         /// so we just make it an array of ints and double the index.
         /// </remarks>
-        private int[] mExpTree = RawData.EMPTY_INT_ARRAY;
+        private int[] mExpTree = Array.Empty<int>();
 
 
         /// <summary>

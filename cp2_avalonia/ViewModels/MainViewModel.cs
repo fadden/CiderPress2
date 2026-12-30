@@ -541,8 +541,8 @@ public class MainViewModel : ObservableObject
         Debug.Assert(Glob.DebugTest());
         Debug.Assert(PathName.DebugTest());
         Debug.Assert(TimeStamp.DebugTestDates());
-        Debug.Assert(TrackInit.DebugCheckInterleave());
-        Debug.Assert(Wozoof_Meta.DebugTest());
+        Debug.Assert(CRC16.DebugEvalFuncs());
+        Debug.Assert(CRC32.DebugEvalFuncs());
         _workspaceService.AppHook.LogI("--- unit tests complete ---");
 
         _settingsService.Load();  // no-op: already loaded in App.Initialize()

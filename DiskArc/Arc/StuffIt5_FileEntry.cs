@@ -460,7 +460,10 @@ namespace DiskArc.Arc {
                     expander = new StuffLZHuffStream(Archive.DataStream, CompressionMode.Decompress,
                         true, compLen, -1);
                     break;
-
+                case CompressionFormat.StuffArsenic:
+                    expander = new ArsenicStream(Archive.DataStream, CompressionMode.Decompress,
+                        true, compLen);
+                    break;
                 default:
                     throw new NotSupportedException("Compression format not supported");
             }
