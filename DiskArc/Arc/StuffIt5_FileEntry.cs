@@ -292,6 +292,11 @@ namespace DiskArc.Arc {
                     }
                     // Zero out the length field to avoid confusion and weirdness.
                     mDataUncompLen = mDataCompLen = 0;
+
+                    if (mDataCRC != 0) {
+                        //Archive.Notes.AddI("Found nonzero CRC in directory entry");
+                        // Just ignore this.
+                    }
                 } else {
                     stream.ReadExactly(hdrBuf, 0, 2);
                     mDataMethod = hdrBuf[0];
@@ -432,7 +437,10 @@ namespace DiskArc.Arc {
                 throw new FileNotFoundException("Record does not have part: " + part);
             }
 
-            Checker? checker = new CheckARC(0x0000, crc);
+            Checker? checker = null;
+            if (!IsDirectory && format != CompressionFormat.StuffArsenic) {
+                checker = new CheckARC(0x0000, crc);
+            }
 
             // Seek to start of compressed or uncompressed data.
             Debug.Assert(Archive.DataStream != null);
@@ -463,7 +471,6 @@ namespace DiskArc.Arc {
                 case CompressionFormat.StuffArsenic:
                     expander = new ArsenicStream(Archive.DataStream, CompressionMode.Decompress,
                         true, compLen);
-                    checker = null;
                     break;
                 default:
                     throw new NotSupportedException("Compression format not supported");

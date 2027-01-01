@@ -592,6 +592,10 @@ namespace DiskArc.Arc {
                     Archive.Notes.AddW("Found zero compDLength in directory entry");
                     IsDamaged = true;
                 }
+                if (mRecHdr.DataCRC != 0) {
+                    //Archive.Notes.AddI("Found nonzero CRC in startFolder entry");
+                    // Just ignore this.
+                }
             } else if (mRecHdr.CompDMethod == END_FOLDER) {
                 if (mRecHdr.CompRMethod != END_FOLDER) {
                     Archive.Notes.AddI("compDMethod != compRMethod on endFolder");
@@ -646,7 +650,11 @@ namespace DiskArc.Arc {
                 throw new FileNotFoundException("Record does not have part: " + part);
             }
 
-            Checker checker = new CheckARC(0x0000, crc);
+            Checker? checker = null;
+            if (!IsDirectory) {
+                // Some startFolder records have nonzero data fork CRCs, despite having no data.
+                checker = new CheckARC(0x0000, crc);
+            }
 
             // Seek to start of compressed or uncompressed data.
             Debug.Assert(Archive.DataStream != null);
