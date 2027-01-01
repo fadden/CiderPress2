@@ -28,7 +28,7 @@ namespace DiskArc.Comp {
     /// <para>The primary source for this algorithm is the open-source version of
     /// The Unarchiver and its
     /// <see href="https://github.com/ashang/unar/blob/master/XADMaster/XADStuffItArsenicHandle.m">Arsenic</see>
-    /// decompressor.</para>
+    /// decompressor.  This is a direct port.</para>
     /// <para>The file sizes used in StuffIt v1.5/v5 archives are 32 bits, so we don't currently
     /// try to handle files larger than 2GB.</para>
     /// </remarks>
@@ -143,6 +143,7 @@ namespace DiskArc.Comp {
             throw new NotSupportedException();
         }
 
+
         #region Compress
 
         /// <summary>
@@ -172,23 +173,461 @@ namespace DiskArc.Comp {
 
         #region Expand
 
+        private const int NUM_MTF_MODELS = 7;
+
+        private bool mExpHeaderRead;
         private BitReader? mExpBitReader;
+        private int mExpBlockBits;
+        private byte[] mExpBlock = Array.Empty<byte>();
+        private int[] mExpTransform = Array.Empty<int>();
+        private int mExpBytesInBlock;
+        private uint mExpCalcCRC, mExpFileCRC;
+        private bool mExpInputEOF;
+        private int mExpOutCount;
+
+        // Arithmetic decoder.
+        private ArithmeticDecoder? mExpDecoder;
+        private ArithmeticModel? mExpInitialModel;
+        private ArithmeticModel? mExpSelectorModel;
+        private ArithmeticModel[]? mExpMTFModels;
+        // BWT and MTF decoder.
+        private MTFDecoder? mExpMTFDecoder;
+        private int mExpTransformIndex;
+        // RLE-4.
+        private int mExpRepeatLen;
+        private int mExpMatchCount;
+        private byte mExpPrevByte;
+        // Scrambler.
+        private bool mExpRandomized;
+        private int mExpRandIndex;
+        private int mExpRandCount;
+
 
         /// <summary>
         /// Prepares object for decompression.
         /// </summary>
         private void InitExpand(long compDataStreamLen) {
+            mExpHeaderRead = false;
+
             mExpBitReader = new BitReader(mCompDataStream, (int)compDataStreamLen);
+            mExpBlockBits = -1;
+            mExpBytesInBlock = 0;
+            mExpCalcCRC = 0;
+            mExpFileCRC = 0;
+            mExpInputEOF = false;
+            mExpOutCount = 0;
+
+            mExpDecoder = new ArithmeticDecoder(mExpBitReader);
+            mExpInitialModel = new ArithmeticModel(0, 1, 1, 256);
+            mExpSelectorModel = new ArithmeticModel(0, 10, 8, 1024);
+            mExpMTFModels = new ArithmeticModel[NUM_MTF_MODELS];
+            mExpMTFModels[0] = new ArithmeticModel(2, 3, 8, 1024);
+            mExpMTFModels[1] = new ArithmeticModel(4, 7, 4, 1024);
+            mExpMTFModels[2] = new ArithmeticModel(8, 15, 4, 1024);
+            mExpMTFModels[3] = new ArithmeticModel(16, 31, 4, 1024);
+            mExpMTFModels[4] = new ArithmeticModel(32, 63, 2, 1024);
+            mExpMTFModels[5] = new ArithmeticModel(64, 127, 2, 1024);
+            mExpMTFModels[6] = new ArithmeticModel(128, 255, 1, 1024);
+            mExpInitialModel.ResetModel();
+
+            mExpMTFDecoder = new MTFDecoder();
         }
 
         /// <summary>
         /// Reads uncompressed data.  (Stream call.)
         /// </summary>
         public override int Read(byte[] buffer, int offset, int count) {
-            throw new NotImplementedException();
+            if (!mExpHeaderRead) {
+                ReadHeader();
+                mExpHeaderRead = true;
+                int blockSize = 1 << mExpBlockBits;
+                mExpBlock = new byte[blockSize];
+                mExpTransform = new int[blockSize];
+            }
+
+            int startOffset = offset;
+            while (count-- != 0) {
+                int val = GetNextByte();
+                if (val < 0) {
+                    break;
+                }
+                buffer[offset++] = (byte)val;
+            }
+
+            return offset - startOffset;
+        }
+
+        /// <summary>
+        /// Reads the compression header.
+        /// </summary>
+        private void ReadHeader() {
+            Debug.Assert(mExpDecoder != null);
+            Debug.Assert(mExpInitialModel != null);
+
+            // Start the decoder, and read the signature bytes.
+            mExpDecoder.Start();
+            byte AA = (byte)mExpDecoder.NextArithmeticBitString(mExpInitialModel, 8);
+            byte ss = (byte)mExpDecoder.NextArithmeticBitString(mExpInitialModel, 8);
+            if (AA != (byte)'A' || ss != (byte)'s') {
+                throw new InvalidDataException("Invalid compressed data stream");
+            }
+
+            // Decode the BWT block size.  4 bits allows 2^9 (512B) to 2^24 (16MB).
+            mExpBlockBits = mExpDecoder.NextArithmeticBitString(mExpInitialModel, 4) + 9;
+            //Debug.WriteLine("blockSize=" + (1 << mExpBlockBits));
+        }
+
+        /// <summary>
+        /// Gets the next byte of uncompresed data.
+        /// </summary>
+        /// <remarks>
+        /// We can't easily decompress the block of unBWTed data to a buffer, because the
+        /// maximum expansion from the RLE could be huge.
+        /// </remarks>
+        /// <returns>Next byte value, or -1 if EOF reached.</returns>
+        private int GetNextByte() {
+            byte outVal;
+            do {
+                // If we're in a run, output the value.
+                if (mExpRepeatLen > 0) {
+                    mExpRepeatLen--;
+                    outVal = mExpPrevByte;
+                    break;
+                }
+
+                // Do we need to load more data?
+                if (mExpOutCount >= mExpBytesInBlock) {
+                    if (mExpInputEOF) {
+                        return -1;
+                    }
+
+                    // No data, read the next chunk of BWT data.  We're not expecting to find a
+                    // completely empty BWT block, but it's possible.
+                    ReadBWTBlock();
+                    if (mExpInputEOF) {
+                        if (mExpCalcCRC != mExpFileCRC) {
+                            // StuffIt v5 doesn't calculate the record header CRC, so it's
+                            // important to throw an exception here if it doesn't match.
+                            throw new InvalidDataException("CRC mismatch");
+                        }
+                        return -1;
+                    }
+                    Debug.WriteLine("Read BWT block, len=" + mExpBytesInBlock);
+                    if (mExpBytesInBlock == 0) {
+                        Debug.WriteLine("WOW: found empty BWT block");
+                        continue;       // unexpected; try again?
+                    }
+                    mExpOutCount = 0;
+
+                    // Reset RLE and scrambler.
+                    mExpMatchCount = 0;
+                    mExpPrevByte = 0;   // allows 3-byte 0x00 match at start of block?
+                    mExpRandIndex = 0;
+                    mExpRandCount = sRandomizationTable[0];
+                    Debug.Assert(mExpRepeatLen == 0);
+                }
+
+                // Copy values, watching for four in a row.  If we see that, the next byte is
+                // a count of additional occurrences of that value.  Note the value will be
+                // zero if there happen to be exactly four bytes in the run.
+                mExpTransformIndex = mExpTransform[mExpTransformIndex];
+                byte tval = mExpBlock[mExpTransformIndex];
+
+                if (mExpRandomized && mExpRandCount == mExpOutCount) {
+                    tval ^= 1;
+                    mExpRandIndex = (mExpRandIndex + 1) & 0xff;     // 256 entries in table
+                    mExpRandCount += sRandomizationTable[mExpRandIndex];
+                }
+                mExpOutCount++;
+
+                if (mExpMatchCount == 4) {
+                    mExpMatchCount = 0;
+                    if (tval == 0) {
+                        // Repeat count is zero, so we have nothing to output.  This is most
+                        // likely the end of a block, so loop back and try again.
+                        continue;
+                    }
+                    mExpRepeatLen = tval - 1;
+                    outVal = mExpPrevByte;
+                } else {
+                    if (tval == mExpPrevByte) {
+                        mExpMatchCount++;
+                    } else {
+                        mExpMatchCount = 1;
+                        mExpPrevByte = tval;
+                    }
+                    outVal = tval;
+                }
+
+                break;
+            } while (true);
+
+            mExpCalcCRC = CRC32.OnByte(mExpCalcCRC, outVal);
+            return outVal;
+        }
+
+        /// <summary>
+        /// Decodes a block of data compressed with BWT, MTF, and arithmetic coding.
+        /// This fills the "block" buffer, then performs the inverse BWT to populate the
+        /// "transform" buffer.
+        /// </summary>
+        private void ReadBWTBlock() {
+            Debug.Assert(mExpDecoder != null && mExpInitialModel != null &&
+                mExpSelectorModel != null && mExpMTFModels != null && mExpMTFDecoder != null);
+            Debug.Assert(!mExpInputEOF);
+
+            // Read block header.  If we've run out of blocks, read the CRC.
+            bool endOfBlocks = mExpDecoder.NextArithmeticSymbol(mExpInitialModel) != 0;
+            if (endOfBlocks) {
+                mExpInputEOF = true;
+                mExpFileCRC = (uint)mExpDecoder.NextArithmeticBitString(mExpInitialModel, 32);
+                Debug.WriteLine("Arsenic found endOfBlocks, remaining bits=" +
+                    mExpBitReader!.RemainingBits);
+                return;
+            }
+            mExpRandomized = mExpDecoder.NextArithmeticSymbol(mExpInitialModel) != 0;
+            mExpTransformIndex =
+                mExpDecoder.NextArithmeticBitString(mExpInitialModel, mExpBlockBits);
+
+            // Reset arithmetic models and MTF decoder.
+            mExpSelectorModel.ResetModel();
+            for (int i = 0; i < mExpMTFModels.Length; i++) {
+                mExpMTFModels[i].ResetModel();
+            }
+            mExpMTFDecoder.Reset();
+
+            mExpBytesInBlock = 0;
+            int blockSize = 1 << mExpBlockBits;
+
+            //
+            // Unpack the compressed BWT data.
+            //
+            while (true) {
+                int sel = mExpDecoder.NextArithmeticSymbol(mExpSelectorModel);
+                if (sel == 0 || sel == 1) {
+                    // Zero counting.  Subsequent 0/1 values update the zero count.
+                    int zeroState = 1;
+                    int zeroCount = 0;
+                    while (sel < 2) {
+                        if (sel == 0) {
+                            zeroCount += zeroState;
+                        } else if (sel == 1) {
+                            zeroCount += 2 * zeroState;
+                        }
+                        zeroState *= 2;
+                        sel = mExpDecoder.NextArithmeticSymbol(mExpSelectorModel);
+                    }
+                    if (mExpBytesInBlock + zeroCount > blockSize) {
+                        throw new InvalidDataException("Buffer overrun while zero counting");
+                    }
+                    byte value = mExpMTFDecoder.DecodeSymbol(0);
+                    for (int i = 0; i < zeroCount; i++) {
+                        mExpBlock[mExpBytesInBlock++] = value;
+                    }
+                }
+
+                int symbol;
+                if (sel == 10) {
+                    // End of block reached.
+                    break;
+                } else if (sel == 2) {
+                    symbol = 1;
+                } else {
+                    // sel is [3,9], decode next symbol with appropriate model.
+                    symbol = mExpDecoder.NextArithmeticSymbol(mExpMTFModels[sel - 3]);
+                }
+                Debug.Assert(symbol == (byte)symbol);
+
+                if (mExpBytesInBlock >= blockSize) {
+                    throw new InvalidDataException("Buffer overrun while decoding MTF");
+                }
+                byte outByte = mExpMTFDecoder.DecodeSymbol((byte)symbol);
+                mExpBlock[mExpBytesInBlock++] = outByte;
+            }
+
+            //
+            // Compute the inverse BWT.
+            //
+            if (mExpTransformIndex >= mExpBytesInBlock) {
+                throw new InvalidDataException("Invalid transformIndex " + mExpTransformIndex +
+                    " for bytesInBlock=" + mExpBytesInBlock);
+            }
+            CalculateInverseBWT(mExpBlock, mExpBytesInBlock, mExpTransform);
+        }
+
+        /// <summary>
+        /// Calculates the inverse BWT.
+        /// </summary>
+        /// <param name="block">Buffer of BWTed data.</param>
+        /// <param name="numBytes">Number of bytes of data in buffer.</param>
+        /// <param name="transform">Result: inverse mapping.</param>
+        private static void CalculateInverseBWT(byte[] block, int numBytes, int[] transform) {
+            int[] counts = new int[256];
+            int[] cumulativeCounts = new int[256];
+
+            for (int i = 0; i < numBytes; i++) {
+                counts[block[i]]++;
+            }
+
+            int total = 0;
+            for (int i = 0; i < 256; i++) {
+                cumulativeCounts[i] = total;
+                total += counts[i];
+                counts[i] = 0;
+            }
+
+            for (int i = 0; i < numBytes; i++) {
+                transform[cumulativeCounts[block[i]] + counts[block[i]]] = i;
+                counts[block[i]]++;
+            }
         }
 
         #endregion Expand
+
+
+        #region Arithmetic Coding
+
+        private struct ArithmeticSymbol {
+            public int mSymbol;
+            public int mFrequency;
+        }
+
+        private class ArithmeticModel {
+            public const int MAX_SYMBOLS = 128;
+
+            public int mTotalFrequency;
+            public int mIncrement;
+            public int mFrequencyLimit;
+            public int mNumSymbols;
+            public ArithmeticSymbol[] mSymbols = new ArithmeticSymbol[MAX_SYMBOLS];
+
+            public ArithmeticModel(int firstSymbol, int lastSymbol, int increment,
+                    int frequencyLimit) {
+                mIncrement = increment;
+                mFrequencyLimit = frequencyLimit;
+                mNumSymbols = lastSymbol - firstSymbol + 1;
+                for (int i = 0; i < mNumSymbols; i++) {
+                    mSymbols[i].mSymbol = i + firstSymbol;
+                }
+                //ResetArithmeticModel();
+            }
+
+            public void ResetModel() {
+                mTotalFrequency = mIncrement * mNumSymbols;
+                for (int i = 0; i < mNumSymbols; i++) {
+                    mSymbols[i].mFrequency = mIncrement;
+                }
+            }
+
+            public void IncreaseArithmeticModelFrequency(int symIndex) {
+                mSymbols[symIndex].mFrequency += mIncrement;
+                mTotalFrequency += mIncrement;
+
+                if (mTotalFrequency > mFrequencyLimit) {
+                    mTotalFrequency = 0;
+                    for (int i = 0; i < mNumSymbols; i++) {
+                        mSymbols[i].mFrequency++;
+                        mSymbols[i].mFrequency >>= 1;
+                        mTotalFrequency += mSymbols[i].mFrequency;
+                    }
+                }
+            }
+        }
+
+        private class ArithmeticDecoder {
+            private const int NUM_BITS = 26;
+            private const int ONE = (1 << (NUM_BITS - 1));
+            private const int HALF = (1 << (NUM_BITS - 2));
+
+            private int mRange, mCode;
+            private BitReader mReader;
+
+            public ArithmeticDecoder(BitReader reader) {
+                mReader = reader;
+                mRange = ONE;
+                mCode = -1;
+            }
+
+            public void Start() {
+                // Load the initial set of bits.  We don't do this at construction time because
+                // we don't want to touch the stream until the first Read() call.
+                mCode = (int)mReader.ReadBitsBE(NUM_BITS);
+            }
+
+            public int NextArithmeticBitString(ArithmeticModel model, int count) {
+                int result = 0;
+                for (int i = 0; i < count; i++) {
+                    if (NextArithmeticSymbol(model) != 0) {
+                        result |= 1 << i;
+                    }
+                }
+                return result;
+            }
+
+            public int NextArithmeticSymbol(ArithmeticModel model) {
+                int frequency = mCode / (mRange / model.mTotalFrequency);
+                int cumulative = 0;
+                int n;
+                for (n = 0; n < model.mNumSymbols - 1; n++) {
+                    if (cumulative + model.mSymbols[n].mFrequency > frequency) {
+                        break;
+                    }
+                    cumulative += model.mSymbols[n].mFrequency;
+                }
+                ReadNextArithmeticCode(cumulative, model.mSymbols[n].mFrequency,
+                    model.mTotalFrequency);
+                model.IncreaseArithmeticModelFrequency(n);
+
+                return model.mSymbols[n].mSymbol;
+            }
+
+            private void ReadNextArithmeticCode(int symLow, int symSize, int symTot) {
+                int renormFactor = mRange / symTot;
+                int lowIncr = renormFactor * symLow;
+
+                mCode -= lowIncr;
+                if (symLow + symSize == symTot) {
+                    mRange -= lowIncr;
+                } else {
+                    mRange = symSize * renormFactor;
+                }
+                while (mRange <= HALF) {
+                    mRange <<= 1;
+                    mCode = (mCode << 1) | mReader.ReadBitBE();
+                }
+            }
+        }
+
+        #endregion Arithmetic Coding
+
+
+        #region Move To Front
+
+        /// <summary>
+        /// Move-To-Front decoder implementation.
+        /// </summary>
+        private class MTFDecoder {
+            private byte[] mTable = new byte[256];
+
+            public MTFDecoder() { }
+
+            public void Reset() {
+                for (int i = 0; i < 256; i++) {
+                    mTable[i] = (byte)i;
+                }
+            }
+
+            public byte DecodeSymbol(int symbol) {
+                byte result = mTable[symbol];
+                for (int i = symbol; i > 0; i--) {
+                    mTable[i] = mTable[i - 1];
+                }
+                mTable[0] = result;
+                return result;
+            }
+        }
+
+        #endregion Move To Front
 
 
         #region Tables

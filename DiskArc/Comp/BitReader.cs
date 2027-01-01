@@ -16,15 +16,17 @@
 using System;
 using System.Diagnostics;
 
+using CommonUtil;
+
 namespace DiskArc.Comp {
     /// <summary>
     /// Reads bits from a data stream.  We can pull from the least- or most-significant bit
-    /// first.
+    /// of each byte.
     /// </summary>
     /// <remarks>
     /// We don't seek or test the length of the input stream, in case it's not file-backed.
     /// </remarks>
-    public class BitReader {
+    public sealed class BitReader {
         private Stream mStream;
         private int mStreamLength;
         private int mBitCount;
@@ -40,8 +42,8 @@ namespace DiskArc.Comp {
         /// Constructor.
         /// </summary>
         /// <param name="input">Data stream.  Need not be seekable.</param>
-        /// <param name="length">Length of data stream.  May be shorter than the actual length
-        ///   of the stream.</param>
+        /// <param name="length">Length of data stream, in bytes.  May be shorter than the actual
+        ///   length of the stream.</param>
         public BitReader(Stream input, int length) {
             Debug.Assert(input.CanRead);
             mStream = input;
@@ -58,10 +60,10 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
-        /// Reads and returns multiple bits, pulling from the most significant bit first.
+        /// Reads and returns multiple bits, starting from the most significant bit in each byte.
         /// </summary>
         /// <remarks>
-        /// You can get the same result by pulling the msb repeatedly, and shifting the result, e.g.
+        /// You can get the same result by pulling the msb repeatedly and shifting the result, e.g.
         /// <code>result = (result &lt;&lt; 1) | newBit</code>
         /// </remarks>
         /// <param name="count">Number of bits to read (max 56).</param>
@@ -78,6 +80,13 @@ namespace DiskArc.Comp {
             mBits <<= count;
             mBitCount -= count;
             return result;
+        }
+
+        /// <summary>
+        /// Reads the next 8-bit byte from the input stream.
+        /// </summary>
+        public byte ReadByteBE() {
+            return (byte)ReadBitsBE(8);
         }
 
         /// <summary>
@@ -110,7 +119,7 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
-        /// Reads and returns multiple bits, pulling from the least significant bit first.
+        /// Reads and returns multiple bits, starting from the least significant bit in each byte.
         /// </summary>
         /// <remarks>
         /// You can get the same result by pulling the lsb repeatedly, and placing it in the
@@ -134,7 +143,7 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
-        /// Reads the next byte from the input stream.
+        /// Reads the next 8-bit byte from the input stream.
         /// </summary>
         public byte ReadByteLE() {
             return (byte)ReadBitsLE(8);
@@ -161,8 +170,9 @@ namespace DiskArc.Comp {
             }
         }
 
+
         /// <summary>
-        /// Simple unit test.
+        /// Simple unit test for BitReader and BitWriter.
         /// </summary>
         /// <returns>True on success.</returns>
         public static bool DebugTest() {
@@ -183,15 +193,13 @@ namespace DiskArc.Comp {
                 wrBE.WriteBitsBE(rdBE.ReadBitsBE(1), 1);
             }
             // Verify.
-            for (int i = 0; i < values.Length; i++) {
-                if (bufLE[i] != values[i]) {
-                    Debug.Assert(false, "LE/LE mismatch " + i);
-                    return false;
-                }
-                if (bufBE[i] != values[i]) {
-                    Debug.Assert(false, "BE/BE mismatch " + i);
-                    return false;
-                }
+            if (!RawData.CompareBytes(bufLE, values, values.Length)) {
+                Debug.Assert(false);
+                return false;
+            }
+            if (!RawData.CompareBytes(bufBE, values, values.Length)) {
+                Debug.Assert(false);
+                return false;
             }
 
             // Read one way and write the other.  This should reverse the order of bits in
@@ -210,16 +218,43 @@ namespace DiskArc.Comp {
                 wrBE.WriteBitsBE(rdLE.ReadBitsLE(1), 1);
             }
             // Verify.
-            for (int i = 0; i < values.Length; i++) {
-                if (bufLE[i] != reverse[i]) {
-                    Debug.Assert(false, "LE/BE mismatch " + i);
-                    return false;
-                }
-                if (bufBE[i] != reverse[i]) {
-                    Debug.Assert(false, "BE/LE mismatch " + i);
-                    return false;
-                }
+            if (!RawData.CompareBytes(bufLE, reverse, values.Length)) {
+                Debug.Assert(false);
+                return false;
             }
+            if (!RawData.CompareBytes(bufBE, reverse, values.Length)) {
+                Debug.Assert(false);
+                return false;
+            }
+
+            // Read larger chunks.  Use a prime number larger than a byte.
+            int remaining = values.Length * 8;
+            int ioLen = 11;
+            rdLE = new BitReader(new MemoryStream(values), values.Length);
+            rdBE = new BitReader(new MemoryStream(values), values.Length);
+            wrLE = new BitWriter(new MemoryStream(bufLE));
+            wrBE = new BitWriter(new MemoryStream(bufBE));
+            for (int i = 0; i < values.Length * 8; i++) {
+                if (ioLen > remaining) {
+                    ioLen = remaining;
+                }
+                if (ioLen == 0) {
+                    break;
+                }
+                wrLE.WriteBitsLE(rdLE.ReadBitsLE(ioLen), ioLen);
+                wrBE.WriteBitsBE(rdBE.ReadBitsBE(ioLen), ioLen);
+                remaining -= ioLen;
+            }
+            // Verify.
+            if (!RawData.CompareBytes(bufLE, values, values.Length)) {
+                Debug.Assert(false);
+                return false;
+            }
+            if (!RawData.CompareBytes(bufBE, values, values.Length)) {
+                Debug.Assert(false);
+                return false;
+            }
+
             return true;
         }
     }

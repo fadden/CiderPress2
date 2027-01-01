@@ -20,7 +20,7 @@ namespace DiskArc.Comp {
     /// <summary>
     /// Writes bits to a data stream.
     /// </summary>
-    public class BitWriter {
+    public sealed class BitWriter {
         private const int MIN_BITS = 56;    // number of bits we allow in a single write op
         private Stream mStream;
         private int mBitCount;
@@ -37,7 +37,7 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
-        /// Writes multiple bits, starting with the most significant bit.
+        /// Writes multiple bits, starting with the most significant bit in each byte.
         /// </summary>
         /// <param name="bits">Data bits.</param>
         /// <param name="count">Number of bits to write (max 56).</param>
@@ -54,7 +54,7 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
-        /// Writes one byte to the output.
+        /// Writes one 8-bit byte to the output.
         /// </summary>
         public void WriteByteBE(byte by) {
             WriteBitsBE(by, 8);
@@ -62,7 +62,7 @@ namespace DiskArc.Comp {
 
 
         /// <summary>
-        /// Writes multiple bits, starting with the least significant bit.
+        /// Writes multiple bits, starting with the least significant bit in each byte.
         /// </summary>
         /// <param name="bits">Data bits.</param>
         /// <param name="count">Number of bits to write (max 56).</param>
@@ -79,7 +79,7 @@ namespace DiskArc.Comp {
         }
 
         /// <summary>
-        /// Writes one byte to the output.
+        /// Writes one 8-bit byte to the output.
         /// </summary>
         public void WriteByteLE(byte by) {
             WriteBitsLE(by, 8);

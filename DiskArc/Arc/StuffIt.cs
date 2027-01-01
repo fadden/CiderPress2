@@ -23,7 +23,7 @@ using static DiskArc.Defs;
 
 namespace DiskArc.Arc {
     /// <summary>
-    /// StuffIt archive handling, for archives in the v1.5 format.
+    /// StuffIt archive handling, for archives in the pre-v5 format.
     /// </summary>
     /// <remarks>
     /// <para>MacBinary wrappers are handled internally, not through the MacBinary class.</para>

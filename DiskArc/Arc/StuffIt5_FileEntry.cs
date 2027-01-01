@@ -432,7 +432,7 @@ namespace DiskArc.Arc {
                 throw new FileNotFoundException("Record does not have part: " + part);
             }
 
-            Checker checker = new CheckARC(0x0000, crc);
+            Checker? checker = new CheckARC(0x0000, crc);
 
             // Seek to start of compressed or uncompressed data.
             Debug.Assert(Archive.DataStream != null);
@@ -463,6 +463,7 @@ namespace DiskArc.Arc {
                 case CompressionFormat.StuffArsenic:
                     expander = new ArsenicStream(Archive.DataStream, CompressionMode.Decompress,
                         true, compLen);
+                    checker = null;
                     break;
                 default:
                     throw new NotSupportedException("Compression format not supported");
