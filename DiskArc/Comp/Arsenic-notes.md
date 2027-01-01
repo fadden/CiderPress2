@@ -44,9 +44,11 @@ filled.  If this would cut off a run, i.e. there would be four bytes in this buf
 run count would be at the start of the next buffer, then the run is disregarded.  This allows the
 RLE state to be reset at the start of each block.
 
-BWT doesn't like repetitive sequences, so a bit of scrambling can be applied to the data
-(referred to as "randomization" in most places, though it has nothing to do with randomness).
-This flips the value of the low bit on every few bytes in the RLE output.
+BWT doesn't like repetitive sequences, so a bit of scrambling can be applied to the data to
+improve compression.  (This is often referred to as "randomization", but that's not quite
+accurate.)  This flips the value of the low bit on every few bytes in the RLE output.
+(Side note: the Russotto doc notes that bzip2 can also do this, but the bzip2 sources say that as
+of v0.9.5 the use of a better sorting algorithm made it unnecessary.)
 
 ### BWT and MTF ###
 
